@@ -1,0 +1,341 @@
+import React, { useState } from 'react';
+import {
+  Download,
+  Globe,
+  Lock,
+  MapPin,
+  Maximize2,
+  Minimize2,
+  Play,
+  Settings,
+} from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
+import { ProvincePreview, SaveData } from '../types/game';
+import { YEMEN_PROVINCES } from '../data/cities/sanaa2076';
+import { formatRaceTime } from '../engine/gameRules';
+import { usePWAInstall } from '../hooks/usePWAInstall';
+
+interface StartScreenProps {
+  save: SaveData;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  onStart: () => void;
+  onOpenSettings: () => void;
+  onUiClick: () => void;
+}
+
+/**
+ * Accurate recognizable SVG outline of Yemen (mainland coastal curves + Socotra island).
+ * True relative geography: Red Sea west, Bab el-Mandeb southwest, Gulf of Aden south,
+ * Hadramout & Mahra east, northern Saudi border arc, and Socotra in the Arabian Sea.
+ */
+const YEMEN_MAINLAND_PATH =
+  'M18 19 C22 17 29 17 34 15 C41 13 48 16 55 15 C64 14 75 11 86 9 C90 14 95 22 98 28 C95 33 89 37 83 41 C77 45 71 48 64 52 C57 56 49 60 42 64 C37 67 33 70 28 70 C24 69 21 67 19 64 C17 61 17 57 16 52 C15 47 13 42 12 37 C11 32 11 26 14 22 C15 20 17 19 18 19 Z';
+
+const SOCOTRA_PATH =
+  'M90 73 C93 70.5 99 70 103 71.5 C106 72.5 106 74.5 102.5 75.5 C98.5 76.5 92.5 76 90 73 Z';
+
+export const StartScreen: React.FC<StartScreenProps> = ({
+  save,
+  isFullscreen,
+  onToggleFullscreen,
+  onStart,
+  onOpenSettings,
+  onUiClick,
+}) => {
+  const { t, language, toggleLanguage } = useI18n();
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const [selectedProvince, setSelectedProvince] = useState<ProvincePreview>(YEMEN_PROVINCES[0]);
+  const [showIosGuide, setShowIosGuide] = useState(false);
+
+  const handleSelectProvince = (p: ProvincePreview) => {
+    onUiClick();
+    setSelectedProvince(p);
+  };
+
+  return (
+    <div
+      className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between"
+      style={{
+        paddingLeft: 'max(0.875rem, env(safe-area-inset-left))',
+        paddingRight: 'max(0.875rem, env(safe-area-inset-right))',
+        paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))',
+      }}
+    >
+      {/* Subtle top/bottom gradient scrims — generous clear center window for Hizyaz arch & orbiting SUV */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#0b0e17]/78 to-transparent"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-[#0b0e17]/88 via-[#0b0e17]/40 to-transparent"
+      />
+
+      {/* CLEAN UNCROWDED TOP BAR */}
+      <div className="relative z-10 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <svg
+            width="38"
+            height="38"
+            viewBox="0 0 64 64"
+            fill="none"
+            aria-hidden="true"
+            className="shrink-0 drop-shadow-[0_3px_10px_rgba(0,0,0,0.65)]"
+          >
+            <rect width="64" height="64" rx="14" fill="#101521" stroke="#f59e0b" strokeWidth="2.5" />
+            <path d="M16 48 V31 A16 16 0 0 1 48 31 V48" stroke="#fbbf24" strokeWidth="3.5" />
+            <path d="M22 48 V32 A10 10 0 0 1 42 32 V48" stroke="#06b6d4" strokeWidth="2" />
+            <circle cx="32" cy="28" r="4.5" fill="#fbbf24" />
+            <path d="M26 48 L32 34 L38 48 Z" fill="#1f2937" stroke="#f59e0b" strokeWidth="1.5" />
+          </svg>
+          <div className="hud-text-shadow min-w-0">
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#fff9ee] leading-none truncate">
+              {t.appName}
+            </h1>
+            <div className="mt-0.5 text-[11px] sm:text-xs font-semibold text-amber-300 truncate">
+              {t.appSubtitle}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Utility Icons (clean, never crowded) */}
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {!isInstalled && (isInstallable || isIOS) && (
+            <button
+              type="button"
+              onClick={() => {
+                onUiClick();
+                if (isInstallable) void install();
+                else setShowIosGuide(true);
+              }}
+              aria-label={t.installApp}
+              className="game-surface hidden md:inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-cyan-200 hover:bg-white/12 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{t.installApp}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onUiClick();
+              onToggleFullscreen();
+            }}
+            aria-label={isFullscreen ? t.exitFullscreen : t.fullscreen}
+            className="game-surface inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg text-[#f5efe6] hover:bg-white/12"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-4 w-4 text-cyan-300" />
+            ) : (
+              <Maximize2 className="h-4 w-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onUiClick();
+              toggleLanguage();
+            }}
+            aria-label={t.language}
+            className="game-surface inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 text-xs font-bold text-[#f5efe6] hover:bg-amber-500/20 whitespace-nowrap"
+          >
+            <Globe className="h-4 w-4 text-amber-400" />
+            <span>{language === 'ar' ? 'EN' : 'عربي'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onUiClick();
+              onOpenSettings();
+            }}
+            aria-label={t.settings}
+            className="game-surface inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg text-[#f5efe6] hover:bg-amber-500/20"
+          >
+            <Settings className="h-4 w-4 sm:h-5 sm:w-5" />
+          </button>
+        </div>
+      </div>
+
+      {/* LOWERED COMPACT BOTTOM DOCK: Leaves 3D Hizyaz Arch & 4x4 Cruiser 100% clear above! */}
+      <div className="relative z-10 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        {/* Compact Accurate Yemen Map Card */}
+        <div
+          className="pointer-events-auto w-full sm:max-w-xl rounded-2xl p-2.5 sm:p-3"
+          style={{
+            backgroundColor: 'rgba(12, 15, 22, 0.78)',
+            border: '1px solid rgba(217, 155, 38, 0.3)',
+            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.5)',
+          }}
+        >
+          <div className="flex items-center gap-2.5 sm:gap-3.5">
+            {/* Accurate Yemen SVG Map (Mainland + Socotra) */}
+            <div className="relative h-20 w-28 sm:h-24 sm:w-36 shrink-0 overflow-hidden rounded-xl bg-[#09111f]/90 border border-white/10">
+              <svg viewBox="0 0 116 84" className="h-full w-full" aria-label={t.selectHorizon}>
+                {/* Subtle Arabian Sea & Red Sea water accent */}
+                <path
+                  d="M0 30 H116 M0 60 H116 M30 0 V84 M60 0 V84 M90 0 V84"
+                  stroke="rgba(56,189,248,0.08)"
+                  strokeWidth="0.4"
+                />
+                {/* Mainland Yemen silhouette */}
+                <path
+                  d={YEMEN_MAINLAND_PATH}
+                  fill="#1a263a"
+                  stroke="#d9a441"
+                  strokeWidth="1.25"
+                  strokeLinejoin="round"
+                />
+                {/* Socotra Archipelago main island */}
+                <path
+                  d={SOCOTRA_PATH}
+                  fill="#1a263a"
+                  stroke="#a78bfa"
+                  strokeWidth="1"
+                />
+                {/* Province geographic pins */}
+                {YEMEN_PROVINCES.map((prov) => {
+                  const isSelected = selectedProvince.id === prov.id;
+                  return (
+                    <g
+                      key={prov.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={prov.name[language]}
+                      onClick={() => handleSelectProvince(prov)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleSelectProvince(prov);
+                        }
+                      }}
+                      className="cursor-pointer focus:outline-none"
+                    >
+                      {isSelected && (
+                        <circle
+                          cx={prov.mapCoords.x}
+                          cy={prov.mapCoords.y}
+                          r={prov.unlocked ? 5.8 : 4.6}
+                          fill="none"
+                          stroke={prov.accentColor}
+                          strokeWidth="1.2"
+                        />
+                      )}
+                      <circle
+                        cx={prov.mapCoords.x}
+                        cy={prov.mapCoords.y}
+                        r={prov.unlocked ? 3.2 : 2.4}
+                        fill={prov.unlocked ? prov.accentColor : '#94a3b8'}
+                        stroke="#09111f"
+                        strokeWidth="0.8"
+                      />
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            {/* Selected Province Info & Compact Pills */}
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1">
+                {YEMEN_PROVINCES.map((prov) => {
+                  const active = selectedProvince.id === prov.id;
+                  return (
+                    <button
+                      key={prov.id}
+                      type="button"
+                      onClick={() => handleSelectProvince(prov)}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? prov.unlocked
+                            ? 'bg-amber-500 text-[#0e1016]'
+                            : 'bg-white/22 text-[#f5efe6]'
+                          : 'bg-white/8 text-[#cfc6b8] hover:bg-white/14'
+                      }`}
+                    >
+                      {prov.unlocked ? (
+                        <MapPin className="h-2.5 w-2.5 shrink-0" />
+                      ) : (
+                        <Lock className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                      )}
+                      <span>{prov.name[language].replace(' 2076', '')}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-[#fff9ee] truncate">
+                  {selectedProvince.name[language]}
+                </h2>
+                <span className="text-[11px] font-semibold text-amber-300 whitespace-nowrap">
+                  {selectedProvince.unlocked ? t.playable : t.comingSoon}
+                </span>
+              </div>
+
+              {selectedProvince.unlocked ? (
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] text-[#c9bfa9]">
+                  <span>
+                    {t.bestTime}:{' '}
+                    <strong className="font-numeral text-[#f5efe6]">
+                      {save.bestTimeSeconds !== null
+                        ? formatRaceTime(save.bestTimeSeconds)
+                        : t.noRecord}
+                    </strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {t.landmarks}:{' '}
+                    <strong className="font-numeral text-amber-300">
+                      {save.discoveredLandmarks.length}/5
+                    </strong>
+                  </span>
+                </div>
+              ) : (
+                <p className="text-[11px] text-[#b8afa0] truncate">
+                  {selectedProvince.tagline[language]}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Primary CTA + Flat Desktop Hint */}
+        <div className="pointer-events-auto flex flex-col items-stretch gap-1.5 sm:items-end shrink-0">
+          <button
+            type="button"
+            data-start="true"
+            onClick={() => {
+              onUiClick();
+              onStart();
+            }}
+            className="inline-flex h-12 sm:h-14 items-center justify-center gap-2 rounded-xl bg-amber-500 px-7 text-base sm:text-lg font-extrabold text-[#0e1016] shadow-[0_8px_24px_rgba(245,158,11,0.38)] transition-colors hover:bg-amber-400 active:bg-amber-600 whitespace-nowrap"
+          >
+            <Play className="h-5 w-5 fill-current" />
+            <span>{t.playNow}</span>
+          </button>
+          <p className="hidden text-center text-[11px] text-[#d6ccb9] hud-text-shadow lg:block lg:text-end whitespace-nowrap">
+            {t.desktopHint}
+          </p>
+        </div>
+      </div>
+
+      {showIosGuide && (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="game-surface-strong max-w-sm rounded-2xl p-6 text-center">
+            <h3 className="text-lg font-bold text-cyan-300">{t.installIosTitle}</h3>
+            <p className="mt-2 text-sm text-[#e5dccd]">{t.installIosDesc}</p>
+            <button
+              type="button"
+              onClick={() => setShowIosGuide(false)}
+              className="mt-4 w-full rounded-lg bg-amber-500 py-2.5 text-sm font-bold text-[#0e1016]"
+            >
+              {t.close}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,76 @@
+import { SaveData } from '../types/game';
+
+const STORAGE_KEY = 'yemen2076_save_v1';
+
+export const DEFAULT_SAVE: SaveData = {
+  language: 'ar',
+  graphicsQuality: 'high',
+  controlMode: 'arrows',
+  autoAccelerate: false,
+  musicMuted: false,
+  sfxMuted: false,
+  bestTimeSeconds: null,
+  topSpeedKmh: 0,
+  discoveredLandmarks: [],
+  runsCompleted: 0,
+};
+
+export function loadSaveData(): SaveData {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SAVE };
+    const parsed = JSON.parse(raw) as Partial<SaveData> & { controlMode?: string };
+    let mode: SaveData['controlMode'] = 'arrows';
+    if (parsed.controlMode === 'wheel') mode = 'wheel';
+    else if (parsed.controlMode === 'gyro') mode = 'gyro';
+    else mode = 'arrows'; // migrates legacy 'touch' cleanly
+
+    return {
+      language: parsed.language === 'en' ? 'en' : 'ar',
+      graphicsQuality:
+        parsed.graphicsQuality === 'low' ||
+        parsed.graphicsQuality === 'medium' ||
+        parsed.graphicsQuality === 'high'
+          ? parsed.graphicsQuality
+          : 'high',
+      controlMode: mode,
+      autoAccelerate: Boolean(parsed.autoAccelerate),
+      musicMuted: Boolean(parsed.musicMuted),
+      sfxMuted: Boolean(parsed.sfxMuted),
+      bestTimeSeconds:
+        typeof parsed.bestTimeSeconds === 'number' && parsed.bestTimeSeconds > 0
+          ? parsed.bestTimeSeconds
+          : null,
+      topSpeedKmh:
+        typeof parsed.topSpeedKmh === 'number' && parsed.topSpeedKmh >= 0
+          ? parsed.topSpeedKmh
+          : 0,
+      discoveredLandmarks: Array.isArray(parsed.discoveredLandmarks)
+        ? parsed.discoveredLandmarks.filter((id): id is string => typeof id === 'string')
+        : [],
+      runsCompleted:
+        typeof parsed.runsCompleted === 'number' && parsed.runsCompleted >= 0
+          ? parsed.runsCompleted
+          : 0,
+    };
+  } catch {
+    return { ...DEFAULT_SAVE };
+  }
+}
+
+export function persistSaveData(data: SaveData): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota or private browsing errors cleanly
+  }
+}
+
+export function resetSaveData(): SaveData {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_SAVE };
+}

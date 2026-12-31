@@ -1,0 +1,409 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { SoundManager } from './audio/SoundManager';
+import { HUD } from './components/HUD';
+import { PauseModal } from './components/PauseModal';
+import { ResultCard } from './components/ResultCard';
+import { SettingsModal } from './components/SettingsModal';
+import { StartScreen } from './components/StartScreen';
+import { WebGLErrorBoundary, WebGLRecoveryScreen } from './components/WebGLErrorBoundary';
+import { DEFAULT_VEHICLE, SANAA_2076 } from './data/cities/sanaa2076';
+import { SceneManager } from './engine/SceneManager';
+import { I18nProvider } from './i18n/I18nContext';
+import {
+  ControlMode,
+  GameState,
+  GraphicsQuality,
+  HudSnapshot,
+  LandmarkNode,
+  Language,
+  RunSummary,
+  SaveData,
+} from './types/game';
+import { isFullscreenActive, toggleFullscreenLandscape } from './utils/fullscreen';
+import { loadSaveData, persistSaveData, resetSaveData } from './utils/storage';
+
+const INITIAL_HUD: HudSnapshot = {
+  speedKmh: 0,
+  distanceMeters: 0,
+  totalMeters: SANAA_2076.totalMeters,
+  progress: 0,
+  elapsedSeconds: 0,
+  nitro: 60,
+  nitroActive: false,
+  orbsCollected: 0,
+  collisions: 0,
+  discoveredIds: [],
+  activeBanner: null,
+  damageFlash: 0,
+  wrongSideWarning: false,
+  isAirborne: false,
+};
+
+function GameShell() {
+  const [save, setSave] = useState<SaveData>(() => loadSaveData());
+  const [gameState, setGameState] = useState<GameState>('title');
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [summary, setSummary] = useState<RunSummary | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [webglLost, setWebglLost] = useState(false);
+  const [mountNonce, setMountNonce] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<SceneManager | null>(null);
+  const soundRef = useRef<SoundManager | null>(null);
+  const gameStateRef = useRef<GameState>('title');
+  const saveRef = useRef<SaveData>(save);
+
+  gameStateRef.current = gameState;
+  saveRef.current = save;
+
+  const updateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
+    setSave((prev) => {
+      const next = updater(prev);
+      persistSaveData(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    document.body.dataset.state = gameState;
+  }, [gameState]);
+
+  useEffect(() => {
+    const syncFs = () => setIsFullscreen(isFullscreenActive());
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    void toggleFullscreenLandscape().then((active) => setIsFullscreen(active));
+  }, []);
+
+  useEffect(() => {
+    const sm = new SoundManager(saveRef.current.musicMuted, saveRef.current.sfxMuted);
+    soundRef.current = sm;
+    return () => {
+      sm.dispose();
+      soundRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    soundRef.current?.setMuted(save.musicMuted, save.sfxMuted);
+  }, [save.musicMuted, save.sfxMuted]);
+
+  const handleStart = useCallback(() => {
+    soundRef.current?.unlock();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setSummary(null);
+    setSettingsOpen(false);
+    setGameState('playing');
+    sceneRef.current?.startRun();
+  }, []);
+
+  const handlePause = useCallback(() => {
+    if (gameStateRef.current !== 'playing') return;
+    setGameState('paused');
+    sceneRef.current?.pause();
+  }, []);
+
+  const handleResume = useCallback(() => {
+    if (gameStateRef.current !== 'paused') return;
+    setGameState('playing');
+    sceneRef.current?.resume();
+  }, []);
+
+  const handleMainMenu = useCallback(() => {
+    setSettingsOpen(false);
+    setSummary(null);
+    setGameState('title');
+    sceneRef.current?.returnToTitle();
+  }, []);
+
+  useEffect(() => {
+    const container = canvasMountRef.current;
+    if (!container || !soundRef.current) return;
+
+    setWebglLost(false);
+    const manager = new SceneManager({
+      container,
+      city: SANAA_2076,
+      vehicleSpec: DEFAULT_VEHICLE,
+      sound: soundRef.current,
+      initialQuality: saveRef.current.graphicsQuality,
+      discoveredLandmarks: saveRef.current.discoveredLandmarks,
+      bestTimeSeconds: saveRef.current.bestTimeSeconds,
+      callbacks: {
+        onHudUpdate: (snap) => setHud(snap),
+        onLandmarkDiscovered: (lm: LandmarkNode) => {
+          updateSave((prev) => {
+            if (prev.discoveredLandmarks.includes(lm.id)) return prev;
+            return {
+              ...prev,
+              discoveredLandmarks: [...prev.discoveredLandmarks, lm.id],
+            };
+          });
+        },
+        onFinish: (runSummary: RunSummary) => {
+          setSummary(runSummary);
+          setGameState('gameover');
+          updateSave((prev) => ({
+            ...prev,
+            bestTimeSeconds: runSummary.bestTimeSeconds,
+            topSpeedKmh: Math.max(prev.topSpeedKmh, runSummary.topSpeedKmh),
+            discoveredLandmarks: Array.from(
+              new Set([...prev.discoveredLandmarks, ...runSummary.discoveredLandmarks]),
+            ),
+            runsCompleted: prev.runsCompleted + 1,
+          }));
+        },
+        onContextLost: () => setWebglLost(true),
+      },
+    });
+    manager.setAutoAccelerate(saveRef.current.autoAccelerate);
+    sceneRef.current = manager;
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      setGameState('playing');
+      manager.startRun();
+    }
+
+    return () => {
+      manager.dispose();
+      sceneRef.current = null;
+    };
+  }, [mountNonce, updateSave]);
+
+  useEffect(() => {
+    sceneRef.current?.applyGraphicsQuality(save.graphicsQuality);
+  }, [save.graphicsQuality]);
+
+  useEffect(() => {
+    sceneRef.current?.setAutoAccelerate(save.autoAccelerate);
+  }, [save.autoAccelerate]);
+
+  // Keyboard controls
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const code = e.code;
+      const state = gameStateRef.current;
+
+      if (state === 'title' && (code === 'Enter' || code === 'Space') && !settingsOpen) {
+        e.preventDefault();
+        handleStart();
+        return;
+      }
+
+      if (code === 'KeyP' || code === 'Escape') {
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
+        if (state === 'playing') {
+          e.preventDefault();
+          handlePause();
+        } else if (state === 'paused') {
+          e.preventDefault();
+          handleResume();
+        }
+        return;
+      }
+
+      if (state !== 'playing') return;
+
+      if (
+        code === 'ArrowUp' ||
+        code === 'ArrowDown' ||
+        code === 'ArrowLeft' ||
+        code === 'ArrowRight' ||
+        code === 'Space'
+      ) {
+        e.preventDefault();
+      }
+
+      soundRef.current?.unlock();
+      if (code === 'KeyW' || code === 'ArrowUp') sceneRef.current?.setInput({ throttle: true });
+      if (code === 'KeyS' || code === 'ArrowDown') sceneRef.current?.setInput({ brake: true });
+      if (code === 'KeyA' || code === 'ArrowLeft') sceneRef.current?.setInput({ left: true });
+      if (code === 'KeyD' || code === 'ArrowRight') sceneRef.current?.setInput({ right: true });
+      if (code === 'Space') sceneRef.current?.setInput({ nitro: true });
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const code = e.code;
+      if (code === 'KeyW' || code === 'ArrowUp') sceneRef.current?.setInput({ throttle: false });
+      if (code === 'KeyS' || code === 'ArrowDown') sceneRef.current?.setInput({ brake: false });
+      if (code === 'KeyA' || code === 'ArrowLeft') sceneRef.current?.setInput({ left: false });
+      if (code === 'KeyD' || code === 'ArrowRight') sceneRef.current?.setInput({ right: false });
+      if (code === 'Space') sceneRef.current?.setInput({ nitro: false });
+    };
+
+    const clearAll = () => sceneRef.current?.clearInput();
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearAll);
+    document.addEventListener('visibilitychange', clearAll);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearAll);
+      document.removeEventListener('visibilitychange', clearAll);
+    };
+  }, [handlePause, handleResume, handleStart, settingsOpen]);
+
+  // Gyroscope steering when mode === 'gyro'
+  useEffect(() => {
+    if (save.controlMode !== 'gyro' || gameState !== 'playing') {
+      if (save.controlMode !== 'wheel') {
+        sceneRef.current?.setInput({ analogSteer: 0 });
+      }
+      return;
+    }
+    const handleOrientation = (e: DeviceOrientationEvent) => {
+      const gamma = e.gamma ?? 0;
+      const beta = e.beta ?? 0;
+      // Use beta when device is held in landscape orientation
+      const isLandscape = window.innerWidth > window.innerHeight;
+      const tiltDeg = isLandscape ? beta : gamma;
+      const normalized = Math.max(-1, Math.min(1, tiltDeg / 22));
+      sceneRef.current?.setInput({ analogSteer: Math.abs(normalized) < 0.08 ? 0 : normalized });
+    };
+    window.addEventListener('deviceorientation', handleOrientation);
+    return () => window.removeEventListener('deviceorientation', handleOrientation);
+  }, [save.controlMode, gameState]);
+
+  const handleTouchControl = useCallback(
+    (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro', active: boolean) => {
+      soundRef.current?.unlock();
+      sceneRef.current?.setInput({ [key]: active });
+    },
+    [],
+  );
+
+  const handleAnalogSteer = useCallback((steer: number) => {
+    soundRef.current?.unlock();
+    sceneRef.current?.setInput({ analogSteer: steer });
+  }, []);
+
+  const handleUiClick = useCallback(() => {
+    soundRef.current?.unlock();
+    soundRef.current?.playUiClick();
+  }, []);
+
+  const handleToggleMuteAll = useCallback(() => {
+    updateSave((prev) => {
+      const allMuted = prev.musicMuted && prev.sfxMuted;
+      return { ...prev, musicMuted: !allMuted, sfxMuted: !allMuted };
+    });
+  }, [updateSave]);
+
+  const handleResetSave = useCallback(() => {
+    const fresh = resetSaveData();
+    setSave(fresh);
+    sceneRef.current?.setSavedRecords(null, []);
+    sceneRef.current?.setAutoAccelerate(fresh.autoAccelerate);
+  }, []);
+
+  return (
+    <I18nProvider
+      initialLanguage={save.language}
+      onLanguageChange={(lang: Language) => updateSave((prev) => ({ ...prev, language: lang }))}
+    >
+      <div className="relative h-screen w-screen overflow-hidden bg-[#0e1016]">
+        <WebGLErrorBoundary
+          fallback={<WebGLRecoveryScreen onRetry={() => setMountNonce((n) => n + 1)} />}
+        >
+          <div
+            ref={canvasMountRef}
+            data-testid="webgl-canvas-container"
+            className="absolute inset-0 h-full w-full"
+          />
+        </WebGLErrorBoundary>
+
+        {webglLost && <WebGLRecoveryScreen onRetry={() => setMountNonce((n) => n + 1)} />}
+
+        {gameState === 'title' && (
+          <StartScreen
+            save={save}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={handleToggleFullscreen}
+            onStart={handleStart}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onUiClick={handleUiClick}
+          />
+        )}
+
+        {gameState === 'playing' && (
+          <HUD
+            snapshot={hud}
+            landmarks={SANAA_2076.landmarks}
+            muted={save.musicMuted && save.sfxMuted}
+            controlMode={save.controlMode}
+            autoAccelerate={save.autoAccelerate}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={handleToggleFullscreen}
+            onToggleMute={handleToggleMuteAll}
+            onPause={handlePause}
+            onControlChange={handleTouchControl}
+            onAnalogSteer={handleAnalogSteer}
+          />
+        )}
+
+        <PauseModal
+          open={gameState === 'paused'}
+          onResume={handleResume}
+          onRestart={handleStart}
+          onMainMenu={handleMainMenu}
+        />
+
+        {gameState === 'gameover' && summary && (
+          <ResultCard
+            summary={summary}
+            onPlayAgain={handleStart}
+            onMainMenu={handleMainMenu}
+          />
+        )}
+
+        <SettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          quality={save.graphicsQuality}
+          onQualityChange={(q: GraphicsQuality) =>
+            updateSave((prev) => ({ ...prev, graphicsQuality: q }))
+          }
+          musicMuted={save.musicMuted}
+          sfxMuted={save.sfxMuted}
+          onToggleMusic={() =>
+            updateSave((prev) => ({ ...prev, musicMuted: !prev.musicMuted }))
+          }
+          onToggleSfx={() =>
+            updateSave((prev) => ({ ...prev, sfxMuted: !prev.sfxMuted }))
+          }
+          controlMode={save.controlMode}
+          onControlModeChange={(mode: ControlMode) =>
+            updateSave((prev) => ({ ...prev, controlMode: mode }))
+          }
+          autoAccelerate={save.autoAccelerate}
+          onToggleAutoAccelerate={() =>
+            updateSave((prev) => ({ ...prev, autoAccelerate: !prev.autoAccelerate }))
+          }
+          onResetSave={handleResetSave}
+          onUiClick={handleUiClick}
+        />
+      </div>
+    </I18nProvider>
+  );
+}
+
+export default function App() {
+  return <GameShell />;
+}

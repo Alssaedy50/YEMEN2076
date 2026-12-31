@@ -1,0 +1,6 @@
+{
+  "name": "Yemen 2076: Future Horizons",
+  "description": "Drive from Hizyaz Smart Gate to Bab Al-Yemen across a Neo-Heritage Solarpunk Sanaa in 2076. Offline-first bilingual 3D driving adventure.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

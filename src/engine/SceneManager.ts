@@ -1,0 +1,1020 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  CityConfig,
+  GameState,
+  GraphicsQuality,
+  HudSnapshot,
+  LandmarkNode,
+  RunSummary,
+  VehicleSpec,
+} from '../types/game';
+import { SoundManager } from '../audio/SoundManager';
+import { CanvasSignGenerator } from './CanvasSignGenerator';
+import {
+  buildRunSummary,
+  clamp,
+  createInitialVehicleState,
+  damp,
+  detectLandmarks,
+  getLightingProgress,
+  InputState,
+  speedMsToKmh,
+  stepVehiclePhysics,
+  VehicleDynamicState,
+} from './gameRules';
+import { ParticlePool } from './ObjectPool';
+import { buildCityWorld, BuiltCityWorld } from './ProceduralRoadBuilder';
+import { TrafficAI } from './TrafficAI';
+import { buildPlayerSUV, BuiltPlayerVehicle } from './VehicleBuilder';
+
+export interface SceneManagerCallbacks {
+  onHudUpdate: (snapshot: HudSnapshot) => void;
+  onLandmarkDiscovered: (landmark: LandmarkNode, isNew: boolean) => void;
+  onFinish: (summary: RunSummary) => void;
+  onContextLost: () => void;
+}
+
+// Reusable scratch math objects (zero GC inside animation loop)
+const _pt = new THREE.Vector3();
+const _tan = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _camTarget = new THREE.Vector3();
+const _camLook = new THREE.Vector3();
+const _pOrigin = new THREE.Vector3();
+const _pVel = new THREE.Vector3();
+const _tmpColA = new THREE.Color();
+const _tmpColB = new THREE.Color();
+const _monoPos = new THREE.Vector3();
+const _monoLook = new THREE.Vector3();
+
+/**
+ * Detect software WebGL (SwiftShader / llvmpipe / WARP) from the GPU renderer string.
+ * Used strictly to bound rendering cost without altering scene content, layout, or logic.
+ */
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) ?? '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class SceneManager {
+  private readonly container: HTMLElement;
+  private readonly city: CityConfig;
+  private readonly vehicleSpec: VehicleSpec;
+  private readonly sound: SoundManager;
+  private readonly callbacks: SceneManagerCallbacks;
+  private readonly isSoftwareGl: boolean;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private skyMat: THREE.ShaderMaterial;
+  private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private fog: THREE.FogExp2;
+
+  private signGen: CanvasSignGenerator;
+  private world: BuiltCityWorld;
+  private player: BuiltPlayerVehicle;
+  private traffic: TrafficAI;
+  private particles: ParticlePool;
+
+  private state: GameState = 'title';
+  private graphicsQuality: GraphicsQuality = 'high';
+  private autoAccelerate = false;
+  private vehicleState: VehicleDynamicState = createInitialVehicleState();
+  private input: InputState = {
+    throttle: false,
+    brake: false,
+    left: false,
+    right: false,
+    nitro: false,
+    analogSteer: 0,
+  };
+
+  private frameId = 0;
+  private lastTimestamp = 0;
+  private elapsedReal = 0;
+  private runElapsed = 0;
+  private orbsCollected = 0;
+  private collisions = 0;
+  private topSpeedKmh = 0;
+  private trauma = 0;
+  private damageFlash = 0;
+  private hudEmitTimer = 0;
+  private bannerTimer = 0;
+  private activeBanner: { landmark: LandmarkNode; isNew: boolean } | null = null;
+  private triggeredThisRun = new Set<string>();
+  private discoveredEver: Set<string>;
+  private bestTimeSeconds: number | null;
+  private disposed = false;
+
+  private resizeObserver: ResizeObserver;
+  private currentFov = 62;
+  private wheelRotation = 0;
+  private exhaustSpawnAccum = 0;
+
+  constructor(params: {
+    container: HTMLElement;
+    city: CityConfig;
+    vehicleSpec: VehicleSpec;
+    sound: SoundManager;
+    initialQuality: GraphicsQuality;
+    discoveredLandmarks: string[];
+    bestTimeSeconds: number | null;
+    callbacks: SceneManagerCallbacks;
+  }) {
+    this.container = params.container;
+    this.city = params.city;
+    this.vehicleSpec = params.vehicleSpec;
+    this.sound = params.sound;
+    this.graphicsQuality = params.initialQuality;
+    this.discoveredEver = new Set(params.discoveredLandmarks);
+    this.bestTimeSeconds = params.bestTimeSeconds;
+    this.callbacks = params.callbacks;
+    this.isSoftwareGl = detectSoftwareWebGL();
+
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+
+    this.renderer = new THREE.WebGLRenderer({
+      alpha: false,
+      antialias: !this.isSoftwareGl && this.graphicsQuality !== 'low',
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setSize(width, height);
+    this.container.appendChild(this.renderer.domElement);
+
+    // WebGL context safety handlers
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+
+    // Scene + horizon fog matched to sky gradient
+    this.scene = new THREE.Scene();
+    this.fog = new THREE.FogExp2(this.city.lightingStart.fogColor, this.city.lightingStart.fogDensity);
+    this.scene.fog = this.fog;
+
+    // Camera
+    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.4, 620);
+
+    // Mandatory studio environment reflection map via RoomEnvironment + PMREMGenerator
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    // Rich multi-stop sky dome shader (warm golden sunset -> deep twilight indigo with glowing stars)
+    this.skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uTopColor: { value: new THREE.Color(this.city.lightingStart.skyTop) },
+        uMidColor: { value: new THREE.Color('#2a355c') },
+        uHorizonColor: { value: new THREE.Color(this.city.lightingStart.skyHorizon) },
+        uSunDir: { value: new THREE.Vector3(0.45, 0.25, -0.85).normalize() },
+        uSunColor: { value: new THREE.Color(this.city.lightingStart.sunColor) },
+        uNightFactor: { value: 0.0 },
+        uTime: { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTopColor;
+        uniform vec3 uMidColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uNightFactor;
+        uniform float uTime;
+        varying vec3 vWorldPos;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        void main() {
+          vec3 dir = normalize(vWorldPos);
+          float h = clamp(dir.y, 0.0, 1.0);
+
+          // 3-stop atmospheric gradient (warm horizon -> mid indigo -> deep twilight zenith)
+          vec3 lowBand = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.28, h));
+          vec3 sky = mix(lowBand, uTopColor, smoothstep(0.22, 0.85, h));
+
+          // Distant horizon glow band + subtle city-light wash by Bab Al-Yemen twilight
+          float horizonBand = exp(-abs(dir.y - 0.02) * 10.0);
+          vec3 sunsetWash = vec3(0.96, 0.56, 0.24);
+          vec3 cityTwilightGlow = mix(vec3(0.56, 0.28, 0.68), vec3(0.98, 0.62, 0.24), smoothstep(-0.3, 0.5, -dir.z));
+          sky += mix(sunsetWash, cityTwilightGlow, uNightFactor) * horizonBand * mix(0.36, 0.46, uNightFactor);
+
+          // Solar / twilight directional halo
+          float sunDot = max(dot(dir, uSunDir), 0.0001);
+          sky += uSunColor * pow(sunDot, 16.0) * mix(0.45, 0.24, uNightFactor);
+
+          // Procedural subtle twinkling stars fading in as twilight deepens
+          float starMask = smoothstep(0.08, 0.34, dir.y) * smoothstep(0.20, 0.85, uNightFactor);
+          if (starMask > 0.005) {
+            vec2 starUv = dir.xz / (dir.y + 0.32) * 42.0;
+            vec2 gv = fract(starUv) - 0.5;
+            vec2 id = floor(starUv);
+            float n = hash21(id);
+            if (n > 0.93) {
+              float d = length(gv);
+              float twinkle = 0.72 + 0.28 * sin(uTime * 2.2 + n * 48.0);
+              float star = (1.0 - smoothstep(0.0, 0.095, d)) * twinkle;
+              vec3 starTint = mix(vec3(0.85, 0.92, 1.0), vec3(1.0, 0.92, 0.72), fract(n * 19.0));
+              sky += starTint * star * starMask * 1.45;
+            }
+          }
+
+          gl_FragColor = vec4(sky, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 24, 16), this.skyMat);
+    this.scene.add(skyDome);
+
+    // Warm/cool 3-point lighting rig (1 shadow-casting directional key + Hemisphere fill)
+    this.hemiLight = new THREE.HemisphereLight(
+      this.city.lightingStart.hemiSky,
+      this.city.lightingStart.hemiGround,
+      this.city.lightingStart.hemiIntensity,
+    );
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(
+      this.city.lightingStart.sunColor,
+      this.city.lightingStart.sunIntensity,
+    );
+    this.sunLight.position.set(...this.city.lightingStart.sunPosition);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 1;
+    this.sunLight.shadow.camera.far = 160;
+    const d = 42;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.02;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Build procedural textures, city world, player SUV, traffic AI & particle pool
+    this.signGen = new CanvasSignGenerator(this.renderer.capabilities.getMaxAnisotropy());
+    this.world = buildCityWorld(this.city, this.signGen);
+    this.scene.add(this.world.root);
+
+    this.player = buildPlayerSUV(this.vehicleSpec, this.signGen.createContactShadowTexture());
+    this.scene.add(this.player.root);
+
+    this.traffic = new TrafficAI(
+      this.world.curve,
+      this.city.totalMeters,
+      this.city.trafficCount,
+      this.city.baseRoadWidth,
+    );
+    this.scene.add(this.traffic.group);
+
+    this.particles = new ParticlePool(96);
+    this.scene.add(this.particles.mesh);
+
+    this.applyGraphicsQuality(this.graphicsQuality);
+    this.updateDynamicLighting(0);
+    this.updateAmbientAnimations(0);
+    this.syncPlayerTransform();
+    this.snapTitleCamera(0);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // Paint initial frame synchronously so the canvas is never blank on mount
+    this.renderer.render(this.scene, this.camera);
+
+    // Responsive ResizeObserver
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(this.container);
+
+    // Start animation loop
+    this.lastTimestamp = performance.now();
+    this.scheduleNextFrame();
+  }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.cancelLoop();
+    this.callbacks.onContextLost();
+  };
+
+  private handleContextRestored = (): void => {
+    this.lastTimestamp = performance.now();
+    this.scheduleNextFrame();
+  };
+
+  public applyGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    const isLow = quality === 'low';
+    const isMed = quality === 'medium';
+
+    if (this.isSoftwareGl) {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      this.sunLight.castShadow = false;
+      this.camera.far = isLow ? 320 : 540;
+    } else if (isLow) {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      this.sunLight.castShadow = false;
+      this.camera.far = 360;
+    } else if (isMed) {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.camera.far = 500;
+    } else {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.sunLight.castShadow = true;
+      this.camera.far = 640;
+    }
+
+    // Scale luxury reflections, particles, sky-taxis, headlight cones & tire trails cleanly
+    this.player.bodyMat.envMapIntensity = isLow ? 0.65 : isMed ? 1.05 : 1.38;
+    this.player.glassMat.envMapIntensity = isLow ? 0.7 : isMed ? 1.15 : 1.5;
+    this.world.dustPoints.visible = !isLow;
+    this.world.dustMaterial.opacity = isMed ? 0.28 : 0.42;
+    this.world.skyTaxis.forEach((taxi, idx) => {
+      taxi.mesh.visible = !isLow || idx % 3 === 0;
+    });
+    this.player.headlightCones.forEach((cone) => {
+      cone.visible = !isLow;
+    });
+    if (isLow) {
+      this.player.tireTrails.forEach((tr) => {
+        tr.visible = false;
+      });
+    }
+
+    this.camera.updateProjectionMatrix();
+  }
+
+  public setSavedRecords(bestTimeSeconds: number | null, discovered: string[]): void {
+    this.bestTimeSeconds = bestTimeSeconds;
+    this.discoveredEver = new Set(discovered);
+  }
+
+  public setAutoAccelerate(enabled: boolean): void {
+    this.autoAccelerate = enabled;
+  }
+
+  public setInput(partial: Partial<InputState>): void {
+    Object.assign(this.input, partial);
+  }
+
+  public clearInput(): void {
+    this.input.throttle = false;
+    this.input.brake = false;
+    this.input.left = false;
+    this.input.right = false;
+    this.input.nitro = false;
+    this.input.analogSteer = 0;
+  }
+
+  public startRun(): void {
+    this.state = 'playing';
+    this.vehicleState = createInitialVehicleState();
+    this.clearInput();
+    this.runElapsed = 0;
+    this.orbsCollected = 0;
+    this.collisions = 0;
+    this.topSpeedKmh = 0;
+    this.trauma = 0;
+    this.damageFlash = 0;
+    this.triggeredThisRun.clear();
+    this.activeBanner = null;
+    this.bannerTimer = 0;
+    this.world.resetOrbs();
+    this.traffic.reset();
+    this.syncPlayerTransform();
+    this.snapChaseCamera();
+    this.updateDynamicLighting(0);
+    this.sound.setEngineRunning(true);
+
+    // Trigger Hizyaz Smart Gate banner right as run starts!
+    const hizyaz = this.city.landmarks[0];
+    if (hizyaz) {
+      this.triggerLandmark(hizyaz);
+    }
+    this.emitHud();
+  }
+
+  public pause(): void {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    this.sound.setEngineRunning(false);
+    this.clearInput();
+  }
+
+  public resume(): void {
+    if (this.state !== 'paused') return;
+    this.state = 'playing';
+    this.sound.setEngineRunning(true);
+    this.lastTimestamp = performance.now();
+  }
+
+  public returnToTitle(): void {
+    this.state = 'title';
+    this.sound.setEngineRunning(false);
+    this.clearInput();
+    this.vehicleState = createInitialVehicleState();
+    this.activeBanner = null;
+    this.bannerTimer = 0;
+    this.updateDynamicLighting(0);
+    this.syncPlayerTransform();
+  }
+
+  private vibrate(pattern: number | number[]): void {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // Capacitor / browser safe no-op
+    }
+  }
+
+  private triggerLandmark(lm: LandmarkNode): void {
+    this.triggeredThisRun.add(lm.id);
+    const isNew = !this.discoveredEver.has(lm.id);
+    this.discoveredEver.add(lm.id);
+    this.activeBanner = { landmark: lm, isNew };
+    this.bannerTimer = 3.4;
+    this.sound.playLandmarkChime();
+    this.callbacks.onLandmarkDiscovered(lm, isNew);
+  }
+
+  private updateDynamicLighting(progress: number): void {
+    const start = this.city.lightingStart;
+    const end = this.city.lightingEnd;
+
+    _tmpColA.set(start.skyTop);
+    _tmpColB.set(end.skyTop);
+    this.skyMat.uniforms.uTopColor.value.copy(_tmpColA).lerp(_tmpColB, progress);
+
+    _tmpColA.set('#5e6288');
+    _tmpColB.set('#1f326e');
+    this.skyMat.uniforms.uMidColor.value.copy(_tmpColA).lerp(_tmpColB, progress);
+
+    _tmpColA.set(start.skyHorizon);
+    _tmpColB.set(end.skyHorizon);
+    this.skyMat.uniforms.uHorizonColor.value.copy(_tmpColA).lerp(_tmpColB, progress);
+
+    this.skyMat.uniforms.uNightFactor.value = progress;
+
+    _tmpColA.set(start.fogColor);
+    _tmpColB.set(end.fogColor);
+    this.fog.color.copy(_tmpColA).lerp(_tmpColB, progress);
+    this.fog.density = THREE.MathUtils.lerp(start.fogDensity, end.fogDensity, progress);
+
+    _tmpColA.set(start.sunColor);
+    _tmpColB.set(end.sunColor);
+    this.sunLight.color.copy(_tmpColA).lerp(_tmpColB, progress);
+    this.skyMat.uniforms.uSunColor.value.copy(this.sunLight.color);
+    this.sunLight.intensity = THREE.MathUtils.lerp(start.sunIntensity, end.sunIntensity, progress);
+
+    _tmpColA.set(start.hemiSky);
+    _tmpColB.set(end.hemiSky);
+    this.hemiLight.color.copy(_tmpColA).lerp(_tmpColB, progress);
+
+    _tmpColA.set(start.hemiGround);
+    _tmpColB.set(end.hemiGround);
+    this.hemiLight.groundColor.copy(_tmpColA).lerp(_tmpColB, progress);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(start.hemiIntensity, end.hemiIntensity, progress);
+
+    // Increase neon Qamariyah / road emissive intensity & volumetric LED cones as twilight deepens
+    const glowFactor = THREE.MathUtils.lerp(start.emissiveScale, end.emissiveScale, progress);
+    for (const m of this.world.emissiveMaterials) {
+      if (!m.userData.baseEmissive) m.userData.baseEmissive = m.emissiveIntensity;
+      m.emissiveIntensity = (m.userData.baseEmissive as number) * glowFactor;
+    }
+    this.player.headlightConeMat.opacity = THREE.MathUtils.lerp(0.032, 0.11, progress);
+    this.world.dustMaterial.opacity =
+      (this.graphicsQuality === 'medium' ? 0.28 : 0.42) * THREE.MathUtils.lerp(1.0, 0.45, progress);
+  }
+
+  private syncPlayerTransform(): void {
+    const t = clamp(this.vehicleState.distanceMeters / this.world.curveLength, 0, 0.998);
+    this.world.curve.getPointAt(t, _pt);
+    this.world.curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+
+    this.player.root.position.copy(_pt).addScaledVector(_right, this.vehicleState.lateralOffset);
+    this.player.root.position.y += this.vehicleState.verticalOffset;
+
+    // Orient local -Z (front headlights) forward along road tangent so camera sees rear brake lights & Nitro jets
+    this.player.root.lookAt(
+      this.player.root.position.x - _tan.x * 12,
+      this.player.root.position.y,
+      this.player.root.position.z - _tan.z * 12,
+    );
+    this.player.bodyGroup.position.y = this.vehicleState.bounceOffset;
+    this.player.bodyGroup.rotation.z = this.vehicleState.rollAngle;
+    this.player.bodyGroup.rotation.x = this.vehicleState.pitchAngle;
+
+    // Front wheel steering & spin
+    for (const fp of this.player.frontWheelPivots) {
+      fp.rotation.y = this.vehicleState.steeringAngle;
+    }
+    for (const w of this.player.wheels) {
+      w.rotation.x = this.wheelRotation;
+    }
+
+    // Dynamic brake light brightness, glowing speed tire-trails & Nitro exhaust cones
+    this.player.brakeLightMat.emissiveIntensity = this.input.brake ? 4.2 : 1.05;
+    const kmhNow = speedMsToKmh(this.vehicleState.forwardSpeed);
+    const trailTarget =
+      this.graphicsQuality !== 'low' && (this.vehicleState.nitroActive || kmhNow > 105)
+        ? this.vehicleState.nitroActive
+          ? 0.42
+          : clamp((kmhNow - 105) / 65, 0, 0.22)
+        : 0;
+    this.player.tireTrailMat.opacity = trailTarget;
+    this.player.tireTrailMat.color.set(this.vehicleState.nitroActive ? '#38bdf8' : '#f59e0b');
+    for (const tr of this.player.tireTrails) {
+      tr.visible = trailTarget > 0.01 && !this.vehicleState.isAirborne;
+      if (tr.visible) {
+        tr.scale.z = this.vehicleState.nitroActive ? 1.45 : 0.9;
+      }
+    }
+    for (const flame of this.player.nitroFlames) {
+      flame.visible = this.vehicleState.nitroActive;
+      if (this.vehicleState.nitroActive) {
+        const flicker = 0.85 + Math.random() * 0.45;
+        flame.scale.set(1, 1, flicker);
+      }
+    }
+
+    // Keep shadow camera centered around the player SUV
+    this.sunLight.position.set(
+      this.player.root.position.x + 55,
+      this.player.root.position.y + 48,
+      this.player.root.position.z + 32,
+    );
+    this.sunLight.target.position.copy(this.player.root.position);
+  }
+
+  private getBaseFov(): number {
+    const aspect = this.camera.aspect || 1.6;
+    if (aspect < 0.75) return 76; // Portrait mobile: keep both sides of road & towers visible
+    if (aspect < 1.1) return 68;
+    if (aspect > 1.85) return 56; // Ultra-wide landscape cinema framing
+    return 60;
+  }
+
+  private snapTitleCamera(time: number): void {
+    // Slow cinematic hero orbit around the 4x4 cruiser keeping Hizyaz Smart Gate arch 100% clear above the card!
+    const angle = Math.sin(time * 0.22) * 0.52;
+    const dist = this.camera.aspect < 1 ? 18.5 : 15.8;
+    const height = this.camera.aspect < 1 ? 5.8 : 4.8 + Math.sin(time * 0.3) * 0.45;
+    this.camera.position.set(Math.sin(angle) * dist, height, Math.cos(angle) * dist - 1.0);
+    // Look slightly below mid-arch so the gate banner sits cleanly in upper-middle viewport
+    this.camera.lookAt(0, 4.4, -30);
+    const titleFov = this.getBaseFov() - 2;
+    if (Math.abs(this.camera.fov - titleFov) > 0.1) {
+      this.camera.fov = titleFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private snapChaseCamera(): void {
+    const t = clamp(this.vehicleState.distanceMeters / this.world.curveLength, 0, 0.998);
+    this.world.curve.getPointAt(t, _pt);
+    this.world.curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const isPortrait = this.camera.aspect < 1;
+    const camDist = isPortrait ? 13.8 : 12.6;
+    const camHeight = isPortrait ? 6.1 : 5.5;
+    this.camera.position
+      .copy(_pt)
+      .addScaledVector(_right, this.vehicleState.lateralOffset * 0.8)
+      .addScaledVector(_tan, -camDist);
+    this.camera.position.y += camHeight;
+    this.camera.lookAt(_pt.x + _tan.x * 24, _pt.y + 2.3, _pt.z + _tan.z * 24);
+  }
+
+  private updateAmbientAnimations(dt: number): void {
+    // Wind turbines spin on Jabal Nuqum & Jabal Ayban
+    for (const hub of this.world.windTurbineBlades) {
+      hub.rotation.z -= dt * 1.35;
+    }
+
+    // Roundabout floating geometric Yemeni stars rotate
+    for (const m of this.world.roundaboutMonuments) {
+      m.rotation.y += dt * 0.9;
+    }
+
+    // Animated jump ramp chevron texture scrolling
+    this.world.rampChevronTex.offset.y -= dt * 1.6;
+
+    // Monorail glides along elevated Al-Sabeen track
+    const monoT = (this.elapsedReal * 0.055) % 1;
+    this.world.monorailCurve.getPointAt(monoT, _monoPos);
+    this.world.monorailCurve.getPointAt(Math.min(0.999, monoT + 0.015), _monoLook);
+    this.world.monorailTrain.position.copy(_monoPos);
+    this.world.monorailTrain.lookAt(_monoLook);
+
+    // Drone Light Show gently dances above Bab Al-Yemen
+    this.world.droneShowGroup.rotation.y += dt * 0.35;
+    this.world.droneShowGroup.children.forEach((dot, idx) => {
+      dot.position.y += Math.sin(this.elapsedReal * 2.2 + idx * 0.4) * dt * 0.9;
+    });
+
+    // Floating energy orbs bob & rotate
+    for (const orb of this.world.orbs) {
+      if (orb.collected) continue;
+      orb.mesh.rotation.y += dt * 2.1;
+      orb.mesh.position.y = orb.baseY + Math.sin(this.elapsedReal * 3.0 + orb.distanceMeters) * 0.25;
+    }
+
+    // Autonomous flying sky-taxis gliding gracefully across upper skyline
+    for (const taxi of this.world.skyTaxis) {
+      if (!taxi.mesh.visible) continue;
+      const travel = (taxi.baseMeter + this.elapsedReal * taxi.speed * taxi.direction) % this.world.curveLength;
+      const mNorm = (travel < 0 ? travel + this.world.curveLength : travel) / this.world.curveLength;
+      this.world.curve.getPointAt(clamp(mNorm, 0.002, 0.998), _monoPos);
+      this.world.curve.getTangentAt(clamp(mNorm, 0.002, 0.998), _monoLook);
+      _right.crossVectors(_monoLook, _up).normalize();
+      const sway = Math.sin(this.elapsedReal * 0.48 + taxi.phase) * taxi.lateralSpan;
+      const bob = Math.sin(this.elapsedReal * 1.4 + taxi.phase) * 1.4;
+      taxi.mesh.position
+        .copy(_monoPos)
+        .addScaledVector(_right, sway);
+      taxi.mesh.position.y += taxi.altitude + bob;
+      taxi.mesh.lookAt(
+        taxi.mesh.position.x + _monoLook.x * taxi.direction * 14,
+        taxi.mesh.position.y,
+        taxi.mesh.position.z + _monoLook.z * taxi.direction * 14,
+      );
+      taxi.mesh.rotation.z = Math.cos(this.elapsedReal * 0.48 + taxi.phase) * -0.14;
+    }
+
+    // Gentle vertical drift for floating golden sunset dust motes
+    if (this.world.dustPoints.visible) {
+      this.world.dustPoints.position.y = Math.sin(this.elapsedReal * 0.35) * 0.85;
+    }
+  }
+
+  private tick = (now: number): void => {
+    if (this.disposed) return;
+
+    const rawDt = (now - this.lastTimestamp) * 0.001;
+    this.lastTimestamp = now;
+    const dt = clamp(rawDt, 0.001, 0.05);
+    this.elapsedReal += dt;
+
+    this.skyMat.uniforms.uTime.value = this.elapsedReal;
+    this.updateAmbientAnimations(dt);
+    this.particles.update(dt);
+
+    if (this.state === 'title') {
+      this.traffic.update(dt * 0.7, -999, 0, 10);
+      this.snapTitleCamera(this.elapsedReal);
+    } else if (this.state === 'playing') {
+      this.runElapsed += dt;
+      const roadHalfW = this.world.roadWidthAt(this.vehicleState.distanceMeters) * 0.5;
+      const effectiveInput: InputState = this.autoAccelerate && !this.input.brake
+        ? { ...this.input, throttle: true }
+        : this.input;
+      const step = stepVehiclePhysics(
+        this.vehicleState,
+        effectiveInput,
+        this.vehicleSpec,
+        roadHalfW,
+        this.city.jumpRamps,
+        dt,
+      );
+
+      this.wheelRotation -= this.vehicleState.forwardSpeed * dt * 1.95;
+
+      if (step.bouncedGuardrail) {
+        this.trauma = Math.min(1, this.trauma + 0.32);
+        this.damageFlash = 0.35;
+        this.sound.playCollision();
+        this.vibrate(25);
+      }
+      if (step.launchedRamp) {
+        this.trauma = Math.min(1, this.trauma + 0.2);
+        this.sound.playOrbPickup();
+        this.vibrate(30);
+      }
+      if (step.landed) {
+        this.trauma = Math.min(1, this.trauma + 0.38);
+        this.sound.playCollision();
+      }
+
+      // Autonomous traffic update & collision check
+      const tHit = this.traffic.update(
+        dt,
+        this.vehicleState.distanceMeters,
+        this.vehicleState.lateralOffset,
+        this.vehicleState.verticalOffset,
+      );
+      if (tHit.collided && this.vehicleState.cooldownBump <= 0) {
+        this.collisions++;
+        this.vehicleState.cooldownBump = 0.65;
+        this.vehicleState.forwardSpeed *= 0.56;
+        this.vehicleState.lateralSpeed += tHit.pushDir * 10.5;
+        this.trauma = Math.min(1, this.trauma + 0.72);
+        this.damageFlash = 0.68;
+        this.sound.playCollision();
+        this.vibrate([45, 30, 35]);
+
+        // Collision spark burst
+        for (let s = 0; s < 10; s++) {
+          _pOrigin.copy(this.player.root.position);
+          _pOrigin.y += 1.0;
+          _pVel.set((Math.random() - 0.5) * 14, 3 + Math.random() * 8, (Math.random() - 0.5) * 14);
+          this.particles.spawn(_pOrigin, _pVel, 0xfbbf24, 1.1, 0.38);
+        }
+      }
+
+      // Solar energy orb collection
+      for (const orb of this.world.orbs) {
+        if (orb.collected) continue;
+        if (
+          Math.abs(orb.distanceMeters - this.vehicleState.distanceMeters) < 3.4 &&
+          Math.abs(orb.laneOffset - this.vehicleState.lateralOffset) < 2.65
+        ) {
+          orb.collected = true;
+          orb.mesh.visible = false;
+          this.orbsCollected++;
+          this.vehicleState.nitro = Math.min(
+            this.vehicleSpec.maxNitro,
+            this.vehicleState.nitro + this.vehicleSpec.orbNitroGain,
+          );
+          this.sound.playOrbPickup();
+          this.vibrate(18);
+          for (let s = 0; s < 7; s++) {
+            _pVel.set((Math.random() - 0.5) * 9, 2 + Math.random() * 6, (Math.random() - 0.5) * 9);
+            this.particles.spawn(orb.mesh.position, _pVel, 0x06b6d4, 0.9, 0.42);
+          }
+        }
+      }
+
+      // Nitro exhaust particle trails
+      if (this.vehicleState.nitroActive) {
+        this.exhaustSpawnAccum += dt;
+        if (this.exhaustSpawnAccum > 0.025) {
+          this.exhaustSpawnAccum = 0;
+          this.player.exhaustLeft.getWorldPosition(_pOrigin);
+          _pVel.set((Math.random() - 0.5) * 2, Math.random() * 1.4, (Math.random() - 0.5) * 2);
+          this.particles.spawn(_pOrigin, _pVel, 0x38bdf8, 0.95, 0.28);
+
+          this.player.exhaustRight.getWorldPosition(_pOrigin);
+          this.particles.spawn(_pOrigin, _pVel, 0xf59e0b, 0.85, 0.26);
+        }
+      }
+
+      // Landmark discovery banner check
+      const newlyHit = detectLandmarks(
+        this.vehicleState.distanceMeters,
+        this.city.landmarks,
+        this.triggeredThisRun,
+      );
+      if (newlyHit.length > 0) {
+        this.triggerLandmark(newlyHit[newlyHit.length - 1]);
+      }
+
+      if (this.bannerTimer > 0) {
+        this.bannerTimer -= dt;
+        if (this.bannerTimer <= 0) {
+          this.activeBanner = null;
+        }
+      }
+
+      // Top speed & dynamic lighting shift (sunset -> neon twilight)
+      const kmh = speedMsToKmh(this.vehicleState.forwardSpeed);
+      if (kmh > this.topSpeedKmh) this.topSpeedKmh = kmh;
+      const lightProgress = getLightingProgress(
+        this.vehicleState.distanceMeters,
+        this.city.totalMeters,
+      );
+      this.updateDynamicLighting(lightProgress);
+
+      this.syncPlayerTransform();
+      this.sound.updateTelemetry(kmh, this.vehicleState.nitroActive);
+
+      // Exponentially damped third-person chase camera + Nitro FOV kick + trauma shake
+      const t = clamp(this.vehicleState.distanceMeters / this.world.curveLength, 0, 0.998);
+      this.world.curve.getPointAt(t, _pt);
+      this.world.curve.getTangentAt(t, _tan);
+      _right.crossVectors(_tan, _up).normalize();
+
+      const isPortrait = this.camera.aspect < 1;
+      const baseDist = isPortrait ? 13.8 : 12.6;
+      const camDist = this.vehicleState.nitroActive ? baseDist + 1.8 : baseDist;
+      _camTarget
+        .copy(_pt)
+        .addScaledVector(_right, this.vehicleState.lateralOffset * 0.78)
+        .addScaledVector(_tan, -camDist);
+      _camTarget.y += (isPortrait ? 6.1 : 5.5) + this.vehicleState.verticalOffset * 0.65;
+
+      const k = 1 - Math.exp(-8.5 * dt);
+      this.camera.position.lerp(_camTarget, k);
+
+      this.trauma = Math.max(0, this.trauma - dt * 1.9);
+      this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
+      const shake = this.trauma * this.trauma * 0.65;
+      if (shake > 0.001) {
+        this.camera.position.x += (Math.random() - 0.5) * shake;
+        this.camera.position.y += (Math.random() - 0.5) * shake * 0.7;
+      }
+
+      _camLook
+        .copy(_pt)
+        .addScaledVector(_right, this.vehicleState.lateralOffset * 0.55)
+        .addScaledVector(_tan, 24);
+      _camLook.y += 2.3 + this.vehicleState.verticalOffset * 0.5;
+      this.camera.lookAt(_camLook);
+
+      const baseFov = this.getBaseFov();
+      const targetFov = this.vehicleState.nitroActive
+        ? baseFov + 13
+        : baseFov + clamp(kmh / 180, 0, 1) * 5;
+      this.currentFov = damp(this.currentFov, targetFov, 7, dt);
+      if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+        this.camera.fov = this.currentFov;
+        this.camera.updateProjectionMatrix();
+      }
+
+      // Check Finish Line (Bab Al-Yemen at 2200m!)
+      if (this.vehicleState.distanceMeters >= this.city.totalMeters) {
+        this.state = 'gameover';
+        this.sound.setEngineRunning(false);
+        this.sound.playFinishFanfare();
+        this.vibrate([50, 40, 80]);
+        // Ensure final landmark is marked discovered
+        const finishLm = this.city.landmarks[this.city.landmarks.length - 1];
+        if (finishLm && !this.discoveredEver.has(finishLm.id)) {
+          this.discoveredEver.add(finishLm.id);
+        }
+        const summary = buildRunSummary({
+          cityId: this.city.id,
+          completionTimeSeconds: this.runElapsed,
+          previousBestTime: this.bestTimeSeconds,
+          targetTimeSeconds: this.city.targetTimeSeconds,
+          topSpeedKmh: this.topSpeedKmh,
+          orbsCollected: this.orbsCollected,
+          collisions: this.collisions,
+          discoveredLandmarks: Array.from(this.discoveredEver),
+          totalLandmarks: this.city.landmarks.length,
+        });
+        this.bestTimeSeconds = summary.bestTimeSeconds;
+        this.emitHud();
+        this.callbacks.onFinish(summary);
+      } else {
+        // Throttled HUD updates (~12Hz) so React never fights 60fps loop
+        this.hudEmitTimer += dt;
+        if (this.hudEmitTimer >= 0.08) {
+          this.hudEmitTimer = 0;
+          this.emitHud();
+        }
+      }
+    } else if (this.state === 'gameover') {
+      // Celebratory orbiting camera around Bab Al-Yemen & Drone Light Show
+      const angle = this.elapsedReal * 0.25;
+      const center = this.player.root.position;
+      this.camera.position.set(
+        center.x + Math.sin(angle) * 20,
+        center.y + 8.5,
+        center.z + Math.cos(angle) * 20,
+      );
+      this.camera.lookAt(center.x, center.y + 9, center.z - 12);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+    this.scheduleNextFrame();
+  };
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => {
+        if (!this.disposed) this.tick(performance.now());
+      });
+    } else {
+      this.frameId = window.requestAnimationFrame(this.tick);
+    }
+  }
+
+  /**
+   * Required software-WebGL loop pacing: waits for GPU fence flush + 80ms pause
+   * so headless SwiftShader stays responsive and never starves the main thread.
+   */
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (gl && typeof gl.fenceSync === 'function') {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (this.disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (status === gl.UNSIGNALED) {
+          this.frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          this.frameId = window.setTimeout(cb, 80);
+        }
+      };
+      this.frameId = window.setTimeout(poll, 5);
+    } else {
+      this.frameId = window.setTimeout(cb, 80);
+    }
+  }
+
+  private emitHud(): void {
+    const dist = Math.min(this.city.totalMeters, Math.max(0, this.vehicleState.distanceMeters));
+    this.callbacks.onHudUpdate({
+      speedKmh: speedMsToKmh(this.vehicleState.forwardSpeed),
+      distanceMeters: Math.round(dist),
+      totalMeters: this.city.totalMeters,
+      progress: clamp(dist / this.city.totalMeters, 0, 1),
+      elapsedSeconds: this.runElapsed,
+      nitro: this.vehicleState.nitro,
+      nitroActive: this.vehicleState.nitroActive,
+      orbsCollected: this.orbsCollected,
+      collisions: this.collisions,
+      discoveredIds: Array.from(this.discoveredEver),
+      activeBanner: this.activeBanner,
+      damageFlash: this.damageFlash,
+      wrongSideWarning: false,
+      isAirborne: this.vehicleState.isAirborne,
+    });
+  }
+
+  private handleResize(): void {
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.camera.aspect = w / h;
+    if (this.state === 'title') {
+      this.snapTitleCamera(this.elapsedReal);
+    }
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    if (!this.disposed) {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
+  private cancelLoop(): void {
+    window.cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.cancelLoop();
+    this.resizeObserver.disconnect();
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+
+    this.world.dispose();
+    this.player.dispose();
+    this.traffic.dispose();
+    this.particles.dispose();
+    this.signGen.dispose();
+    this.skyMat.dispose();
+    this.scene.environment?.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

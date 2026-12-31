@@ -1,0 +1,369 @@
+import React from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
+import { ControlMode, HudSnapshot, LandmarkNode } from '../types/game';
+import { formatRaceTime } from '../engine/gameRules';
+import { SteeringWheel } from './SteeringWheel';
+
+interface HUDProps {
+  snapshot: HudSnapshot;
+  landmarks: LandmarkNode[];
+  muted: boolean;
+  controlMode: ControlMode;
+  autoAccelerate: boolean;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+  onToggleMute: () => void;
+  onPause: () => void;
+  onControlChange: (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro', active: boolean) => void;
+  onAnalogSteer: (steer: number) => void;
+}
+
+export const HUD: React.FC<HUDProps> = ({
+  snapshot,
+  landmarks,
+  muted,
+  controlMode,
+  autoAccelerate,
+  isFullscreen,
+  onToggleFullscreen,
+  onToggleMute,
+  onPause,
+  onControlChange,
+  onAnalogSteer,
+}) => {
+  const { t, language } = useI18n();
+
+  const bindPress = (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro') => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if unsupported
+      }
+      onControlChange(key, true);
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      onControlChange(key, false);
+    },
+    onPointerCancel: () => onControlChange(key, false),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+  });
+
+  return (
+    <div
+      className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between py-2.5 sm:py-3.5"
+      style={{
+        paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+        paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+        paddingTop: 'max(0.625rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))',
+      }}
+    >
+      {/* Subtle collision peripheral edge flash */}
+      {snapshot.damageFlash > 0.02 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 border-4 border-amber-500/70 transition-opacity"
+          style={{ opacity: snapshot.damageFlash * 0.65 }}
+        />
+      )}
+
+      {/* TOP CLUSTER: Safe non-clipping Timer + Full-text Progress Bar + Utility Buttons */}
+      <div className="flex flex-col gap-1.5">
+        {/* Row 1: Compact safe bar (dir=ltr ensures Pause/Mute never clip on narrow RTL mobile!) */}
+        <div className="flex items-center justify-between gap-2 w-full" dir="ltr">
+          {/* Left utilities: Pause + Fullscreen + Mute */}
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={t.pause}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onPause();
+              }}
+              className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
+            >
+              <Pause className="h-4 w-4 sm:h-5 sm:w-5" />
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={t.muteToggle}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleMute();
+              }}
+              className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
+            >
+              {muted ? <VolumeX className="h-4 w-4 text-amber-400" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={isFullscreen ? t.exitFullscreen : t.fullscreen}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleFullscreen();
+              }}
+              className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
+            >
+              {isFullscreen ? <Minimize2 className="h-4 w-4 text-cyan-300" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+          </div>
+
+          {/* Center Progress Mini-Map Bar (full readable label — zero ellipsis truncation!) */}
+          <div
+            dir={language === 'ar' ? 'rtl' : 'ltr'}
+            className="game-surface flex-1 min-w-0 max-w-md rounded-xl px-2 py-1 sm:px-3.5 sm:py-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-[9px] sm:text-xs font-bold text-[#e6dccb] whitespace-nowrap">
+              <span className="shrink-0">{t.corridorLabel}</span>
+              <span className="font-numeral text-amber-300 shrink-0">
+                {snapshot.distanceMeters}/{snapshot.totalMeters}{t.distanceUnit}
+              </span>
+            </div>
+            <div className="relative mt-1 h-1.5 w-full rounded-full bg-white/15">
+              <div
+                className="absolute inset-y-0 start-0 rounded-full bg-gradient-to-r from-amber-500 to-cyan-400"
+                style={{ width: `${Math.min(100, snapshot.progress * 100)}%` }}
+              />
+              {landmarks.map((lm) => {
+                const pct = Math.min(100, (lm.meter / snapshot.totalMeters) * 100);
+                const reached = snapshot.distanceMeters >= Math.max(0, lm.meter - 24);
+                return (
+                  <div
+                    key={lm.id}
+                    title={lm.name[language]}
+                    className={`absolute top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border border-[#0e1016] ${
+                      reached ? 'bg-amber-400' : 'bg-slate-400'
+                    }`}
+                    style={
+                      language === 'ar'
+                        ? { right: `calc(${pct}% - 5px)` }
+                        : { left: `calc(${pct}% - 5px)` }
+                    }
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: Compact Timer */}
+          <div className="game-surface rounded-xl px-2.5 py-1.5 sm:px-3.5 shrink-0 text-center">
+            <div className="text-[9px] sm:text-[10px] font-semibold text-[#c9bfa9] leading-none">
+              {t.time}
+            </div>
+            <div
+              data-testid="hud-timer"
+              className="font-numeral mt-0.5 text-sm font-bold text-[#fff9ee] sm:text-lg leading-none"
+            >
+              {formatRaceTime(snapshot.elapsedSeconds)}
+            </div>
+          </div>
+        </div>
+
+        {/* Row 2: Compact Side-Edge Speedometer & Nitro Gauge (NEVER overlaps the 3D car!) */}
+        <div className="flex items-start justify-between gap-2 w-full" dir="ltr">
+          {/* Top-Left Nitro Gauge + landscape-docked Landmark Banner so 3D arch text stays 100% clear */}
+          <div className="flex flex-col items-start gap-1.5">
+            <div
+              className="rounded-xl px-2.5 py-1.5 w-28 sm:w-36"
+              style={{
+                backgroundColor: 'rgba(14, 16, 22, 0.72)',
+                border: '1px solid rgba(6, 182, 212, 0.35)',
+              }}
+            >
+              <div className="flex items-center justify-between text-[10px] font-bold">
+                <span className="flex items-center gap-1 text-cyan-300">
+                  <Zap className="h-3 w-3 shrink-0" />
+                  <span>{t.nitro}</span>
+                </span>
+                <span className="font-numeral text-[#f5efe6]">{Math.round(snapshot.nitro)}%</span>
+              </div>
+              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                <div
+                  className={`h-full rounded-full transition-all duration-75 ${
+                    snapshot.nitroActive ? 'bg-amber-400' : 'bg-cyan-400'
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(0, snapshot.nitro))}%` }}
+                />
+              </div>
+            </div>
+
+            {snapshot.activeBanner && (
+              <div
+                dir={language === 'ar' ? 'rtl' : 'ltr'}
+                className="animate-landmark-reveal hidden [@media(max-height:500px)]:block max-w-[205px] rounded-xl px-2.5 py-1 text-start"
+                style={{
+                  backgroundColor: 'rgba(12, 14, 20, 0.68)',
+                  border: '1px solid rgba(245, 158, 11, 0.42)',
+                }}
+              >
+                <div className="flex items-center gap-1 text-[9px] font-bold text-amber-300 whitespace-nowrap">
+                  <span>{t.landmarkDiscovered}</span>
+                  {snapshot.activeBanner.isNew && (
+                    <span className="text-emerald-300">· {t.newDiscovery}</span>
+                  )}
+                </div>
+                <div className="text-[11px] font-extrabold text-[#fff9ee] leading-tight truncate">
+                  {snapshot.activeBanner.landmark.name[language]}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Center-Top Landmark Discovery Banner (portrait & tall desktop — hidden on short landscape) */}
+          {snapshot.activeBanner ? (
+            <div
+              dir={language === 'ar' ? 'rtl' : 'ltr'}
+              className="animate-landmark-reveal [@media(max-height:500px)]:hidden mx-auto max-w-[210px] sm:max-w-sm rounded-xl px-3.5 py-1.5 text-center"
+              style={{
+                backgroundColor: 'rgba(12, 14, 20, 0.64)',
+                border: '1px solid rgba(245, 158, 11, 0.42)',
+              }}
+            >
+              <div className="flex items-center justify-center gap-1.5 text-[10px] font-bold text-amber-300">
+                <span>{t.landmarkDiscovered}</span>
+                {snapshot.activeBanner.isNew && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-emerald-300">{t.newDiscovery}</span>
+                  </>
+                )}
+              </div>
+              <div className="text-xs sm:text-sm font-extrabold text-[#fff9ee] leading-tight">
+                {snapshot.activeBanner.landmark.name[language]}
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1" />
+          )}
+
+          {/* Top-Right Speedometer */}
+          <div
+            className="rounded-xl px-2.5 py-1.5 min-w-[82px] sm:min-w-[104px] text-center"
+            style={{
+              backgroundColor: 'rgba(14, 16, 22, 0.72)',
+              border: '1px solid rgba(245, 158, 11, 0.35)',
+            }}
+          >
+            <div
+              data-testid="hud-speed"
+              className={`font-numeral text-xl sm:text-2xl font-black leading-none ${
+                snapshot.nitroActive ? 'text-cyan-300' : 'text-[#fff9ee]'
+              }`}
+            >
+              {snapshot.speedKmh}
+            </div>
+            <div className="mt-0.5 flex items-center justify-center gap-1.5 text-[10px] font-semibold text-[#c9bfa9] leading-none">
+              <span>{t.speedUnit}</span>
+              <span className="font-numeral text-amber-300">{snapshot.orbsCollected}⚡</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Clear unobstructed center viewport for 3D highway & car */}
+      <div className="flex-1" />
+
+      {/* Airborne Jump Indicator */}
+      {snapshot.isAirborne && (
+        <div className="mx-auto mb-2 rounded-lg bg-cyan-500/85 px-4 py-1 text-xs font-extrabold text-[#0e1016]">
+          {t.airborne}
+        </div>
+      )}
+
+      {/* ERGONOMIC BOTTOM CONTROLS (Always fixed LTR positions: Steering Bottom-Left, Pedals Bottom-Right) */}
+      <div
+        dir="ltr"
+        className="pointer-events-none flex items-end justify-between gap-3 w-full lg:hidden"
+      >
+        {/* BOTTOM-LEFT: Arrows OR Steering Wheel OR COMPLETELY HIDDEN in Gyroscope mode */}
+        <div className="pointer-events-auto flex items-end">
+          {controlMode === 'arrows' && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label={t.steerLeft}
+                {...bindPress('left')}
+                className="touch-control-pad flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-2xl text-[#fff9ee] active:bg-amber-500 active:text-[#0e1016]"
+                style={{
+                  backgroundColor: 'rgba(14, 16, 22, 0.72)',
+                  border: '1px solid rgba(245, 158, 11, 0.42)',
+                }}
+              >
+                <ChevronLeft className="h-8 w-8" />
+              </button>
+              <button
+                type="button"
+                aria-label={t.steerRight}
+                {...bindPress('right')}
+                className="touch-control-pad flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-2xl text-[#fff9ee] active:bg-amber-500 active:text-[#0e1016]"
+                style={{
+                  backgroundColor: 'rgba(14, 16, 22, 0.72)',
+                  border: '1px solid rgba(245, 158, 11, 0.42)',
+                }}
+              >
+                <ChevronRight className="h-8 w-8" />
+              </button>
+            </div>
+          )}
+
+          {controlMode === 'wheel' && (
+            <SteeringWheel onSteerChange={onAnalogSteer} label={t.wheelHint} />
+          )}
+
+          {/* controlMode === 'gyro': intentionally EMPTY so left side is 100% clear! */}
+        </div>
+
+        {/* BOTTOM-RIGHT: Nitro + Brake + Gas (Gas hides softly if autoAccelerate is on, or stays clickable) */}
+        <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            aria-label={t.nitroBtn}
+            {...bindPress('nitro')}
+            className="touch-control-pad flex h-12 w-12 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-2xl bg-cyan-500/88 text-[#0e1016] font-extrabold active:bg-cyan-300 shadow-lg"
+          >
+            <Zap className="h-4 w-4 sm:h-5 sm:w-5" />
+            <span className="text-[9px] sm:text-[10px] leading-none mt-0.5">{t.nitroBtn}</span>
+          </button>
+          <button
+            type="button"
+            aria-label={t.brake}
+            {...bindPress('brake')}
+            className="touch-control-pad flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-2xl text-[11px] font-bold text-rose-300 active:bg-rose-500 active:text-white"
+            style={{
+              backgroundColor: 'rgba(14, 16, 22, 0.76)',
+              border: '1px solid rgba(244, 63, 94, 0.45)',
+            }}
+          >
+            {t.brake}
+          </button>
+          {!autoAccelerate && (
+            <button
+              type="button"
+              aria-label={t.gas}
+              {...bindPress('throttle')}
+              className="touch-control-pad flex h-16 w-14 sm:h-20 sm:w-16 items-center justify-center rounded-2xl bg-amber-500/92 text-xs sm:text-sm font-extrabold text-[#0e1016] active:bg-amber-300 shadow-lg"
+            >
+              {t.gas}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

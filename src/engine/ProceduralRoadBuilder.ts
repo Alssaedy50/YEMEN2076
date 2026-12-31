@@ -1,0 +1,1291 @@
+import * as THREE from 'three';
+import { CityConfig, LandmarkNode } from '../types/game';
+import { CanvasSignGenerator } from './CanvasSignGenerator';
+
+export interface EnergyOrb {
+  mesh: THREE.Group;
+  distanceMeters: number;
+  laneOffset: number;
+  collected: boolean;
+  baseY: number;
+}
+
+export interface SkyTaxi {
+  mesh: THREE.Group;
+  baseMeter: number;
+  meterOffset: number;
+  altitude: number;
+  lateralSpan: number;
+  phase: number;
+  speed: number;
+  direction: 1 | -1;
+}
+
+export interface BuiltCityWorld {
+  root: THREE.Group;
+  curve: THREE.CatmullRomCurve3;
+  curveLength: number;
+  roadWidthAt: (meter: number) => number;
+  orbs: EnergyOrb[];
+  monorailTrain: THREE.Group;
+  monorailCurve: THREE.CatmullRomCurve3;
+  windTurbineBlades: THREE.Object3D[];
+  droneShowGroup: THREE.Group;
+  roundaboutMonuments: THREE.Object3D[];
+  skyTaxis: SkyTaxi[];
+  dustPoints: THREE.Points;
+  dustMaterial: THREE.PointsMaterial;
+  emissiveMaterials: THREE.MeshStandardMaterial[];
+  rampChevronTex: THREE.CanvasTexture;
+  resetOrbs: () => void;
+  dispose: () => void;
+}
+
+const _pt = new THREE.Vector3();
+const _tan = new THREE.Vector3();
+const _right = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+
+/**
+ * Deterministic PRNG so Sanaa looks identical and balanced on every run.
+ */
+function mulberry32(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function buildCityWorld(
+  city: CityConfig,
+  signGen: CanvasSignGenerator,
+): BuiltCityWorld {
+  const rand = mulberry32(207601);
+  const root = new THREE.Group();
+  const geos: THREE.BufferGeometry[] = [];
+  const mats: THREE.Material[] = [];
+  const emissiveMaterials: THREE.MeshStandardMaterial[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    mats.push(m);
+    if (m instanceof THREE.MeshStandardMaterial && m.emissiveIntensity > 0) {
+      emissiveMaterials.push(m);
+    }
+    return m;
+  };
+
+  // Build main CatmullRomCurve3 spline
+  const splinePts = city.controlPoints.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+  const curve = new THREE.CatmullRomCurve3(splinePts, false, 'catmullrom', 0.35);
+  const curveLength = curve.getLength();
+
+  // Helper to interpolate width multiplier at any meter
+  const controlMeters = city.controlPoints.map((p) => Math.abs(p.z));
+  const roadWidthAt = (meter: number): number => {
+    const clamped = Math.max(0, Math.min(city.totalMeters, meter));
+    let mult = 1;
+    for (let i = 0; i < controlMeters.length - 1; i++) {
+      const m0 = controlMeters[i];
+      const m1 = controlMeters[i + 1];
+      if (clamped >= m0 && clamped <= m1) {
+        const f = m1 > m0 ? (clamped - m0) / (m1 - m0) : 0;
+        const w0 = city.controlPoints[i].widthMultiplier ?? 1;
+        const w1 = city.controlPoints[i + 1].widthMultiplier ?? 1;
+        mult = w0 + (w1 - w0) * f;
+        break;
+      }
+    }
+    return city.baseRoadWidth * mult;
+  };
+
+  // Shared materials — rich procedural PBR asphalt with subtle specular tire-track sheen
+  const roadTex = signGen.createSolarRoadTexture();
+  const roadBump = signGen.createRoadBumpTexture();
+  const roadRough = signGen.createRoadRoughnessTexture();
+  const roadMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: roadTex,
+      bumpMap: roadBump,
+      bumpScale: 0.085,
+      roughnessMap: roadRough,
+      roughness: 0.92,
+      metalness: 0.34,
+      envMapIntensity: 1.35,
+    }),
+  );
+
+  const curbMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#343a46',
+      roughness: 0.72,
+      metalness: 0.28,
+    }),
+  );
+  const railGlowGold = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#f59e0b',
+      emissive: '#f59e0b',
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+      metalness: 0.7,
+    }),
+  );
+  const railGlowCyan = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#06b6d4',
+      emissive: '#06b6d4',
+      emissiveIntensity: 1.5,
+      roughness: 0.25,
+      metalness: 0.7,
+    }),
+  );
+  const stoneGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#d9a441',
+      metalness: 0.78,
+      roughness: 0.26,
+    }),
+  );
+  const darkMetalMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#1f2430',
+      metalness: 0.65,
+      roughness: 0.35,
+    }),
+  );
+  const heritageBrickMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#9c5c40',
+      roughness: 0.85,
+      metalness: 0.05,
+    }),
+  );
+  const gypsumMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#f0e7d8',
+      roughness: 0.78,
+      metalness: 0.05,
+    }),
+  );
+
+  // 1. ROAD RIBBON + RAISED CURBS + GLOWING GUARDRAILS + CONTINUOUS TERRAIN
+  const segments = 240;
+  const roadPos: number[] = [];
+  const roadUv: number[] = [];
+  const roadIdx: number[] = [];
+
+  const terrainPos: number[] = [];
+  const terrainColor: number[] = [];
+  const terrainIdx: number[] = [];
+
+  const railLeftPos: number[] = [];
+  const railRightPos: number[] = [];
+  const railIdx: number[] = [];
+
+  const curbLeftPos: number[] = [];
+  const curbRightPos: number[] = [];
+  const curbIdx: number[] = [];
+
+  const groundColNear = new THREE.Color('#6b4f3a');
+  const groundColFar = new THREE.Color('#4a382c');
+  const groundColPark = new THREE.Color('#2d5a3b');
+
+  // Add smooth approach apron behind Meter 0 so the spawn chase camera never sees a road edge void
+  const prePts = [
+    new THREE.Vector3(city.controlPoints[0].x, city.controlPoints[0].y, city.controlPoints[0].z + 120),
+    new THREE.Vector3(city.controlPoints[0].x, city.controlPoints[0].y, city.controlPoints[0].z + 60),
+  ];
+  const fullPts = [...prePts, ...splinePts];
+  const fullRoadCurve = new THREE.CatmullRomCurve3(fullPts, false, 'catmullrom', 0.35);
+  const preOffset = 120;
+  const fullLength = fullRoadCurve.getLength();
+
+  for (let i = 0; i <= segments; i++) {
+    const tFull = i / segments;
+    const distFromStart = tFull * fullLength - preOffset;
+    const meter = Math.max(0, Math.min(city.totalMeters, distFromStart));
+    fullRoadCurve.getPointAt(tFull, _pt);
+    fullRoadCurve.getTangentAt(tFull, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+
+    const halfW = roadWidthAt(meter) * 0.5;
+    const lx = _pt.x - _right.x * halfW;
+    const ly = _pt.y + 0.02;
+    const lz = _pt.z - _right.z * halfW;
+    const rx = _pt.x + _right.x * halfW;
+    const ry = _pt.y + 0.02;
+    const rz = _pt.z + _right.z * halfW;
+
+    roadPos.push(lx, ly, lz, rx, ry, rz);
+    roadUv.push(0, tFull, 1, tFull);
+
+    // Raised curb strips (slightly higher than road)
+    const cW = 1.4;
+    curbLeftPos.push(
+      lx - _right.x * cW, ly + 0.35, lz - _right.z * cW,
+      lx, ly + 0.35, lz,
+    );
+    curbRightPos.push(
+      rx, ly + 0.35, rz,
+      rx + _right.x * cW, ly + 0.35, rz + _right.z * cW,
+    );
+
+    // Glowing guardrail strip
+    const gOff = halfW + 0.55;
+    railLeftPos.push(
+      _pt.x - _right.x * gOff, ly + 0.55, _pt.z - _right.z * gOff,
+      _pt.x - _right.x * gOff, ly + 0.92, _pt.z - _right.z * gOff,
+    );
+    railRightPos.push(
+      _pt.x + _right.x * gOff, ly + 0.55, _pt.z + _right.z * gOff,
+      _pt.x + _right.x * gOff, ly + 0.92, _pt.z + _right.z * gOff,
+    );
+
+    // Continuous valley terrain spanning wide outside road (kept strictly below asphalt at shoulders!)
+    const offsets = [-230, -96, -halfW - 0.8, halfW + 0.8, 96, 230];
+    const heights = [42, 1.4, -0.42, -0.42, 1.4, 46];
+    const inEcoPark = meter > 890 && meter < 1160;
+    offsets.forEach((off, oi) => {
+      const wave =
+        oi === 2 || oi === 3
+          ? 0
+          : Math.sin(i * 0.25 + oi * 1.3) * (Math.abs(off) > 80 ? 8 : 0.35);
+      terrainPos.push(
+        _pt.x + _right.x * off,
+        _pt.y + heights[oi] + wave,
+        _pt.z + _right.z * off,
+      );
+      const col = oi >= 4 && inEcoPark ? groundColPark : oi === 0 || oi === 5 ? groundColFar : groundColNear;
+      terrainColor.push(col.r, col.g, col.b);
+    });
+
+    if (i < segments) {
+      const b = i * 2;
+      roadIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      curbIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      railIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+
+      const tb = i * 6;
+      for (let j = 0; j < 5; j++) {
+        terrainIdx.push(
+          tb + j, tb + j + 1, tb + j + 6,
+          tb + j + 1, tb + j + 7, tb + j + 6,
+        );
+      }
+    }
+  }
+
+  const roadGeo = trackGeo(new THREE.BufferGeometry());
+  roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
+  roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUv, 2));
+  roadGeo.setIndex(roadIdx);
+  roadGeo.computeVertexNormals();
+  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+  roadMesh.receiveShadow = true;
+  root.add(roadMesh);
+
+  // Curbs
+  const cLeftGeo = trackGeo(new THREE.BufferGeometry());
+  cLeftGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbLeftPos, 3));
+  cLeftGeo.setIndex(curbIdx);
+  cLeftGeo.computeVertexNormals();
+  root.add(new THREE.Mesh(cLeftGeo, curbMat));
+
+  const cRightGeo = trackGeo(new THREE.BufferGeometry());
+  cRightGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbRightPos, 3));
+  cRightGeo.setIndex(curbIdx);
+  cRightGeo.computeVertexNormals();
+  root.add(new THREE.Mesh(cRightGeo, curbMat));
+
+  // Glowing side guardrails (double-sided thin energy ribbons)
+  const railMatL = trackMat(railGlowGold.clone());
+  railMatL.side = THREE.DoubleSide;
+  const railMatR = trackMat(railGlowCyan.clone());
+  railMatR.side = THREE.DoubleSide;
+
+  const rLeftGeo = trackGeo(new THREE.BufferGeometry());
+  rLeftGeo.setAttribute('position', new THREE.Float32BufferAttribute(railLeftPos, 3));
+  rLeftGeo.setIndex(railIdx);
+  rLeftGeo.computeVertexNormals();
+  root.add(new THREE.Mesh(rLeftGeo, railMatL));
+
+  const rRightGeo = trackGeo(new THREE.BufferGeometry());
+  rRightGeo.setAttribute('position', new THREE.Float32BufferAttribute(railRightPos, 3));
+  rRightGeo.setIndex(railIdx);
+  rRightGeo.computeVertexNormals();
+  root.add(new THREE.Mesh(rRightGeo, railMatR));
+
+  // Valley terrain mesh
+  const terrainGeo = trackGeo(new THREE.BufferGeometry());
+  terrainGeo.setAttribute('position', new THREE.Float32BufferAttribute(terrainPos, 3));
+  terrainGeo.setAttribute('color', new THREE.Float32BufferAttribute(terrainColor, 3));
+  terrainGeo.setIndex(terrainIdx);
+  terrainGeo.computeVertexNormals();
+  const terrainMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.94,
+      metalness: 0.04,
+      flatShading: true,
+    }),
+  );
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+  terrainMesh.receiveShadow = true;
+  root.add(terrainMesh);
+
+  // 2. JABAL NUQUM (EAST) & JABAL AYBAN (WEST) LOW-POLY TERRACED MESAS + SOLAR & WIND
+  const windTurbineBlades: THREE.Object3D[] = [];
+  // Flat-topped terraced mountain frustum (authentic Yemeni highland silhouette!)
+  const mountainGeo = trackGeo(new THREE.CylinderGeometry(0.32, 1.0, 1, 7));
+  const turbineMastGeo = trackGeo(new THREE.CylinderGeometry(0.45, 0.95, 34, 6));
+  const turbineBaseGeo = trackGeo(new THREE.CylinderGeometry(2.6, 3.2, 4, 8));
+  const turbineBladeGeo = trackGeo(new THREE.BoxGeometry(0.65, 13.5, 0.25));
+  const solarPanelGeo = trackGeo(new THREE.BoxGeometry(12, 0.35, 6));
+  const turbineMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.35, metalness: 0.4 }));
+  const solarMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#0f2b48',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.65,
+      metalness: 0.85,
+      roughness: 0.2,
+    }),
+  );
+
+  for (const mtn of city.mountains) {
+    const ridgeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: mtn.ridgeColor,
+        roughness: 0.92,
+        metalness: 0.04,
+        flatShading: true,
+      }),
+    );
+    const sideSign = mtn.side === 'east' ? 1 : -1;
+    const peakCount = 26;
+    for (let p = 0; p < peakCount; p++) {
+      const t = p / (peakCount - 1);
+      curve.getPointAt(t, _pt);
+      const radius = 42 + rand() * 34;
+      const height =
+        mtn.peakHeightMin + rand() * (mtn.peakHeightMax - mtn.peakHeightMin) * 0.88;
+      const peak = new THREE.Mesh(mountainGeo, ridgeMat);
+      const px = _pt.x + sideSign * (Math.abs(mtn.baseOffsetX) + (rand() - 0.3) * 44);
+      const pz = _pt.z + (rand() - 0.5) * 30;
+      peak.position.set(px, _pt.y + height * 0.42 - 8, pz);
+      peak.scale.set(radius, height, radius * (0.85 + rand() * 0.5));
+      peak.rotation.y = rand() * Math.PI * 2;
+      root.add(peak);
+
+      // Firmly grounded wind turbines anchored on top of the jabal plateau
+      if (mtn.windTurbines && p % 4 === 1) {
+        const crestY = peak.position.y + height * 0.5 - 1.5;
+        const base = new THREE.Mesh(turbineBaseGeo, darkMetalMat);
+        base.position.set(px, crestY, pz);
+        root.add(base);
+
+        const mast = new THREE.Mesh(turbineMastGeo, turbineMat);
+        mast.position.set(px, crestY + 16, pz);
+        root.add(mast);
+
+        const hub = new THREE.Group();
+        hub.position.set(0, 17, 1.3);
+        mast.add(hub);
+        for (let b = 0; b < 3; b++) {
+          const bladePivot = new THREE.Group();
+          bladePivot.rotation.z = (b * Math.PI * 2) / 3;
+          const blade = new THREE.Mesh(turbineBladeGeo, turbineMat);
+          blade.position.y = 6.5;
+          bladePivot.add(blade);
+          hub.add(bladePivot);
+        }
+        const beacon = new THREE.Mesh(
+          trackGeo(new THREE.SphereGeometry(0.65, 8, 8)),
+          railGlowGold,
+        );
+        hub.add(beacon);
+        windTurbineBlades.push(hub);
+      }
+
+      // Add solar hillside arrays
+      if (mtn.solarArrays && p % 3 === 0) {
+        const array = new THREE.Mesh(solarPanelGeo, solarMat);
+        array.position.set(
+          _pt.x + sideSign * (Math.abs(mtn.baseOffsetX) * 0.68),
+          _pt.y + 8 + rand() * 14,
+          pz,
+        );
+        array.rotation.z = sideSign * -0.45;
+        array.rotation.y = sideSign * 0.2;
+        root.add(array);
+      }
+    }
+  }
+
+  // 3. INSTANCED SMART STREETLIGHTS ALONG BOTH SIDES
+  const lightSpacing = 44;
+  const lightPairs = Math.floor(curveLength / lightSpacing);
+  const poleCount = lightPairs * 2;
+  const poleGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 8.6, 6));
+  const armGeo = trackGeo(new THREE.BoxGeometry(2.6, 0.16, 0.24));
+  const lampHeadGeo = trackGeo(new THREE.BoxGeometry(1.5, 0.18, 0.45));
+
+  const polesIM = new THREE.InstancedMesh(poleGeo, darkMetalMat, poleCount);
+  const armsIM = new THREE.InstancedMesh(armGeo, darkMetalMat, poleCount);
+  const lampsIM = new THREE.InstancedMesh(
+    lampHeadGeo,
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#fff8e1',
+        emissive: '#fbbf24',
+        emissiveIntensity: 2.0,
+      }),
+    ),
+    poleCount,
+  );
+
+  let pi = 0;
+  for (let i = 0; i < lightPairs; i++) {
+    const meter = i * lightSpacing + 22;
+    const t = Math.min(0.999, meter / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const halfW = roadWidthAt(meter) * 0.5 + 1.8;
+    const yaw = Math.atan2(_tan.x, _tan.z);
+
+    for (const side of [-1, 1]) {
+      const px = _pt.x + _right.x * halfW * side;
+      const pz = _pt.z + _right.z * halfW * side;
+
+      _dummy.position.set(px, _pt.y + 4.3, pz);
+      _dummy.rotation.set(0, yaw, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      polesIM.setMatrixAt(pi, _dummy.matrix);
+
+      _dummy.position.set(px - _right.x * side * 1.1, _pt.y + 8.5, pz - _right.z * side * 1.1);
+      _dummy.updateMatrix();
+      armsIM.setMatrixAt(pi, _dummy.matrix);
+
+      _dummy.position.set(px - _right.x * side * 1.8, _pt.y + 8.38, pz - _right.z * side * 1.8);
+      _dummy.updateMatrix();
+      lampsIM.setMatrixAt(pi, _dummy.matrix);
+      pi++;
+    }
+  }
+  polesIM.computeBoundingSphere();
+  armsIM.computeBoundingSphere();
+  lampsIM.computeBoundingSphere();
+  root.add(polesIM, armsIM, lampsIM);
+
+  // 4. INSTANCED NEO-HERITAGE YEMENI BUILDINGS (STONE, TERRACOTTA, NEO-GLASS WITH QAMARIYAHS)
+  const facadeStone = signGen.createSanaaFacadeTexture('stone');
+  const facadeTerra = signGen.createSanaaFacadeTexture('terracotta');
+  const facadeNeo = signGen.createSanaaFacadeTexture('glass_neo');
+
+  const bldgMatStone = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: facadeStone,
+      roughness: 0.72,
+      metalness: 0.12,
+      emissive: '#ffb84d',
+      emissiveMap: facadeStone,
+      emissiveIntensity: 0.22,
+    }),
+  );
+  const bldgMatTerra = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: facadeTerra,
+      roughness: 0.7,
+      metalness: 0.1,
+      emissive: '#ff944d',
+      emissiveMap: facadeTerra,
+      emissiveIntensity: 0.24,
+    }),
+  );
+  const bldgMatNeo = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: facadeNeo,
+      roughness: 0.2,
+      metalness: 0.78,
+      envMapIntensity: 1.4,
+      emissive: '#38bdf8',
+      emissiveMap: facadeNeo,
+      emissiveIntensity: 0.38,
+    }),
+  );
+  const basaltMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#3f3834',
+      roughness: 0.84,
+      metalness: 0.08,
+    }),
+  );
+  const uplightGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ffd27a',
+      emissive: '#f59e0b',
+      emissiveIntensity: 1.5,
+      roughness: 0.25,
+    }),
+  );
+
+  const bldgGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+  const placements: Array<{ x: number; y: number; z: number; w: number; h: number; d: number; yaw: number; type: number; isHeritage: boolean; isHub: boolean }> = [];
+
+  for (let meter = 65; meter < city.totalMeters - 60; meter += 26) {
+    // Leave scenic open zones right inside Hospital/Eco-Park center
+    const t = Math.min(0.999, meter / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const halfW = roadWidthAt(meter) * 0.5;
+    const yaw = Math.atan2(_tan.x, _tan.z);
+
+    for (const side of [-1, 1]) {
+      // Skip right side at Al-Sabeen Eco-Park & left side directly at Hospital pad
+      if (meter > 920 && meter < 1130 && side === 1) continue;
+      if (meter > 930 && meter < 1100 && side === -1) continue;
+      // Extra heritage density near Bab Al-Yemen!
+      const isHeritage = meter > 1920;
+      const isHub = meter > 1350 && meter < 1720;
+
+      const offsetDist = halfW + 14 + rand() * 20;
+      const bx = _pt.x + _right.x * offsetDist * side;
+      const bz = _pt.z + _right.z * offsetDist * side;
+      const w = 9 + rand() * 9;
+      const d = 10 + rand() * 9;
+      const h = isHeritage ? 18 + rand() * 22 : isHub ? 24 + rand() * 34 : 14 + rand() * 22;
+      const type = isHeritage
+        ? rand() < 0.5 ? 0 : 1
+        : isHub
+          ? rand() < 0.65 ? 2 : 1
+          : Math.floor(rand() * 3);
+
+      placements.push({ x: bx, y: _pt.y, z: bz, w, h, d, yaw, type, isHeritage, isHub });
+    }
+  }
+
+  const buckets: [typeof placements, typeof placements, typeof placements] = [[], [], []];
+  placements.forEach((p) => buckets[p.type].push(p));
+  const bldgMats = [bldgMatStone, bldgMatTerra, bldgMatNeo];
+
+  // Main tower shafts (instanced per facade material)
+  buckets.forEach((list, idx) => {
+    if (list.length === 0) return;
+    const im = new THREE.InstancedMesh(bldgGeo, bldgMats[idx], list.length);
+    im.castShadow = false;
+    im.receiveShadow = true;
+    list.forEach((p, i) => {
+      _dummy.position.set(p.x, p.y + p.h * 0.5 - 0.5, p.z);
+      _dummy.rotation.set(0, p.yaw, 0);
+      _dummy.scale.set(p.w, p.h, p.d);
+      _dummy.updateMatrix();
+      im.setMatrixAt(i, _dummy.matrix);
+      const tint = 0.9 + rand() * 0.16;
+      _color.setRGB(tint, tint * (0.96 + rand() * 0.06), tint);
+      im.setColorAt(i, _color);
+    });
+    im.computeBoundingSphere();
+    root.add(im);
+  });
+
+  // Sculptural Tier 1: Basalt stone podium bases (grounded Yemeni tower massing)
+  const podiumIM = new THREE.InstancedMesh(bldgGeo, basaltMat, placements.length);
+  // Sculptural Tier 2: Protruding white gypsum Al-Qadad (القَضاض) cornice crown bands
+  const crownIM = new THREE.InstancedMesh(bldgGeo, gypsumMat, placements.length);
+  // Sculptural Tier 3: Stepped rooftop heritage parapet/Mafraj pavilion
+  const parapetIM = new THREE.InstancedMesh(bldgGeo, stoneGoldMat, placements.length);
+  // Warm architectural uplight strips along tower bases
+  const uplightIM = new THREE.InstancedMesh(bldgGeo, uplightGlowMat, placements.length);
+
+  placements.forEach((p, i) => {
+    const podH = Math.min(5.2, p.h * 0.24);
+    _dummy.position.set(p.x, p.y + podH * 0.5 - 0.6, p.z);
+    _dummy.rotation.set(0, p.yaw, 0);
+    _dummy.scale.set(p.w * 1.12, podH, p.d * 1.1);
+    _dummy.updateMatrix();
+    podiumIM.setMatrixAt(i, _dummy.matrix);
+
+    // Protruding white gypsum crown collar near roof
+    _dummy.position.set(p.x, p.y + p.h - 0.95, p.z);
+    _dummy.scale.set(p.w * 1.09, 1.1, p.d * 1.08);
+    _dummy.updateMatrix();
+    crownIM.setMatrixAt(i, _dummy.matrix);
+
+    // Stepped upper rooftop crown / Mafraj turret
+    const capScale = p.type === 2 ? 0.54 : 0.68;
+    _dummy.position.set(p.x, p.y + p.h + 1.0, p.z);
+    _dummy.scale.set(p.w * capScale, 2.6, p.d * capScale);
+    _dummy.updateMatrix();
+    parapetIM.setMatrixAt(i, _dummy.matrix);
+
+    // Subtle warm uplight bar on base edge
+    _dummy.position.set(p.x, p.y + podH - 0.45, p.z);
+    _dummy.scale.set(p.w * 1.14, 0.24, p.d * 1.12);
+    _dummy.updateMatrix();
+    uplightIM.setMatrixAt(i, _dummy.matrix);
+  });
+  podiumIM.computeBoundingSphere();
+  crownIM.computeBoundingSphere();
+  parapetIM.computeBoundingSphere();
+  uplightIM.computeBoundingSphere();
+  root.add(podiumIM, crownIM, parapetIM, uplightIM);
+
+  // Sleek futuristic glass-and-gold elevated skybridges spanning select Neo-Heritage pairs
+  const skybridgeGlassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#bae6fd',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.32,
+      metalness: 0.25,
+      roughness: 0.08,
+      transparent: true,
+      opacity: 0.72,
+      clearcoat: 1,
+    }),
+  );
+  const bridgeMeters = [300, 740, 1280, 1650, 1890];
+  bridgeMeters.forEach((bm) => {
+    const t = Math.min(0.995, bm / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const span = roadWidthAt(bm) + 34;
+
+    const bg = new THREE.Group();
+    bg.position.set(_pt.x, _pt.y + 18.5 + (bm % 3) * 2.2, _pt.z);
+    bg.lookAt(_pt.x - _tan.x * 10, bg.position.y, _pt.z - _tan.z * 10);
+
+    const tube = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(span, 2.8, 3.6)), skybridgeGlassMat);
+    const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(span + 0.6, 0.45, 4.1)), stoneGoldMat);
+    topRail.position.y = 1.55;
+    const botRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(span + 0.6, 0.45, 4.1)), stoneGoldMat);
+    botRail.position.y = -1.55;
+    const glowStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(span, 0.22, 3.9)), railGlowCyan);
+    glowStrip.position.y = -1.88;
+    bg.add(tube, topRail, botRail, glowStrip);
+    root.add(bg);
+  });
+
+  // 5. INSTANCED TREES (PALM / ECO-PARK ACACIA)
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 4.6, 5));
+  const crownGeo = trackGeo(new THREE.DodecahedronGeometry(2.1, 0));
+  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.92 }));
+  const crownMat = trackMat(new THREE.MeshStandardMaterial({ color: '#2d7a4a', roughness: 0.85, flatShading: true }));
+
+  const treeCoords: Array<{ x: number; y: number; z: number; s: number }> = [];
+  for (let meter = 35; meter < city.totalMeters - 40; meter += 30) {
+    const t = Math.min(0.999, meter / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const halfW = roadWidthAt(meter) * 0.5;
+    for (const side of [-1, 1]) {
+      if (rand() < 0.38 && !(meter > 900 && meter < 1160 && side === 1)) continue;
+      const dist = halfW + 5.8 + rand() * 4.5;
+      treeCoords.push({
+        x: _pt.x + _right.x * dist * side,
+        y: _pt.y,
+        z: _pt.z + _right.z * dist * side,
+        s: 0.82 + rand() * 0.48,
+      });
+    }
+  }
+  // Extra lush grove in Al-Sabeen Eco-Park (right side, 900m - 1140m)
+  for (let g = 0; g < 36; g++) {
+    const meter = 900 + rand() * 240;
+    const t = Math.min(0.999, meter / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const dist = roadWidthAt(meter) * 0.5 + 8 + rand() * 34;
+    treeCoords.push({
+      x: _pt.x + _right.x * dist,
+      y: _pt.y,
+      z: _pt.z + _right.z * dist,
+      s: 0.9 + rand() * 0.65,
+    });
+  }
+
+  const trunksIM = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCoords.length);
+  const crownsIM = new THREE.InstancedMesh(crownGeo, crownMat, treeCoords.length);
+  treeCoords.forEach((tc, i) => {
+    _dummy.position.set(tc.x, tc.y + 2.3 * tc.s, tc.z);
+    _dummy.rotation.set(0, rand() * Math.PI, 0);
+    _dummy.scale.set(tc.s, tc.s, tc.s);
+    _dummy.updateMatrix();
+    trunksIM.setMatrixAt(i, _dummy.matrix);
+
+    _dummy.position.set(tc.x, tc.y + 5.0 * tc.s, tc.z);
+    _dummy.scale.set(tc.s * 1.15, tc.s * 0.72, tc.s * 1.15);
+    _dummy.updateMatrix();
+    crownsIM.setMatrixAt(i, _dummy.matrix);
+
+    _color.setHSL(0.36 + (rand() - 0.5) * 0.05, 0.45, 0.28 + rand() * 0.12);
+    crownsIM.setColorAt(i, _color);
+  });
+  trunksIM.computeBoundingSphere();
+  crownsIM.computeBoundingSphere();
+  root.add(trunksIM, crownsIM);
+
+  // 6. BILINGUAL PROCEDURAL SHOP SIGNS ALONG THE CORRIDOR
+  const signPostGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.2, 6.2, 6));
+  const signBoardGeo = trackGeo(new THREE.BoxGeometry(6.8, 2.55, 0.25));
+  const signTextures = city.shopSigns.map((s) =>
+    signGen.createShopSign(s.textAr, s.textEn, s.accentColor, s.bgColor),
+  );
+  const signMats = signTextures.map((tex, idx) =>
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        emissive: city.shopSigns[idx].accentColor,
+        emissiveMap: tex,
+        emissiveIntensity: 1.0,
+        roughness: 0.35,
+      }),
+    ),
+  );
+
+  let sIdx = 0;
+  for (let meter = 155; meter < city.totalMeters - 160; meter += 140) {
+    const t = Math.min(0.999, meter / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const side = sIdx % 2 === 0 ? 1 : -1;
+    const dist = roadWidthAt(meter) * 0.5 + 8.6;
+    const g = new THREE.Group();
+    g.position.copy(_pt).addScaledVector(_right, dist * side);
+    g.lookAt(_pt.x + _right.x * dist * side - _tan.x * 10, _pt.y, _pt.z + _right.z * dist * side - _tan.z * 10);
+
+    const post = new THREE.Mesh(signPostGeo, darkMetalMat);
+    post.position.y = 3.1;
+    g.add(post);
+
+    const board = new THREE.Mesh(signBoardGeo, signMats[sIdx % signMats.length]);
+    board.position.y = 6.2;
+    g.add(board);
+
+    root.add(g);
+    sIdx++;
+  }
+
+  // 7. THE 5 AUTHENTIC SANAA 2076 LANDMARKS
+  const roundaboutMonuments: THREE.Object3D[] = [];
+  const droneShowGroup = new THREE.Group();
+
+  const buildArch = (
+    meter: number,
+    bannerAr: string,
+    bannerEn: string,
+    accentHex: string,
+    heritageStyle = false,
+  ) => {
+    const t = Math.min(0.995, Math.max(0.002, meter / curveLength));
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const w = roadWidthAt(meter) + 5;
+
+    const g = new THREE.Group();
+    g.position.copy(_pt);
+    // Face approaching player (toward +Z / -tangent)
+    g.lookAt(_pt.x - _tan.x * 10, _pt.y, _pt.z - _tan.z * 10);
+
+    const pillarGeo = trackGeo(new THREE.BoxGeometry(heritageStyle ? 4.4 : 2.6, heritageStyle ? 19 : 14.5, heritageStyle ? 4.4 : 2.8));
+    const pillarMat = heritageStyle ? heritageBrickMat : stoneGoldMat;
+    const beamGeo = trackGeo(new THREE.BoxGeometry(w + 3.2, heritageStyle ? 4.2 : 2.2, heritageStyle ? 4.2 : 2.4));
+
+    const leftP = new THREE.Mesh(pillarGeo, pillarMat);
+    leftP.position.set(-w * 0.5, heritageStyle ? 9.5 : 7.25, 0);
+    leftP.castShadow = true;
+    g.add(leftP);
+
+    const rightP = new THREE.Mesh(pillarGeo, pillarMat);
+    rightP.position.set(w * 0.5, heritageStyle ? 9.5 : 7.25, 0);
+    rightP.castShadow = true;
+    g.add(rightP);
+
+    const beam = new THREE.Mesh(beamGeo, heritageStyle ? heritageBrickMat : darkMetalMat);
+    beam.position.set(0, heritageStyle ? 16.5 : 13.5, 0);
+    g.add(beam);
+
+    if (heritageStyle) {
+      // Twin Bab Al-Yemen white gypsum crenellated caps
+      const capGeo = trackGeo(new THREE.BoxGeometry(4.9, 1.4, 4.9));
+      const lCap = new THREE.Mesh(capGeo, gypsumMat);
+      lCap.position.set(-w * 0.5, 19.6, 0);
+      g.add(lCap);
+      const rCap = new THREE.Mesh(capGeo, gypsumMat);
+      rCap.position.set(w * 0.5, 19.6, 0);
+      g.add(rCap);
+      // Warm glowing Qamariyah arch trim
+      const qamGeo = trackGeo(new THREE.TorusGeometry(w * 0.34, 0.45, 8, 28, Math.PI));
+      const qam = new THREE.Mesh(qamGeo, railGlowGold);
+      qam.position.set(0, 7.2, 1.9);
+      g.add(qam);
+      // Warm architectural uplighting along Bab Al-Yemen tower bases
+      const upBarGeo = trackGeo(new THREE.BoxGeometry(5.1, 0.38, 5.1));
+      const lUp = new THREE.Mesh(upBarGeo, uplightGlowMat);
+      lUp.position.set(-w * 0.5, 0.6, 0);
+      const rUp = new THREE.Mesh(upBarGeo, uplightGlowMat);
+      rUp.position.set(w * 0.5, 0.6, 0);
+      g.add(lUp, rUp);
+      const heritageGlowLight = new THREE.PointLight('#ffb84d', 32, 46, 1.6);
+      heritageGlowLight.position.set(0, 8, 6);
+      g.add(heritageGlowLight);
+    } else {
+      // Golden glowing rim strip
+      const stripGeo = trackGeo(new THREE.BoxGeometry(w + 2.8, 0.36, 2.7));
+      const strip = new THREE.Mesh(stripGeo, railGlowGold);
+      strip.position.set(0, 12.25, 0);
+      g.add(strip);
+    }
+
+    // Crisp bilingual overhead banner (balanced emissive avoids washing out white Arabic text)
+    const tex = signGen.createLandmarkBanner(bannerAr, bannerEn, accentHex);
+    const bannerMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: tex,
+      }),
+    );
+    const banner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w - 2.5, 4.1, 0.4)), bannerMat);
+    banner.position.set(0, heritageStyle ? 15.8 : 13.8, heritageStyle ? 2.25 : 1.35);
+    g.add(banner);
+
+    root.add(g);
+    return g;
+  };
+
+  for (const lm of city.landmarks) {
+    buildLandmark(lm);
+  }
+
+  function buildLandmark(lm: LandmarkNode) {
+    const t = Math.min(0.995, Math.max(0.002, lm.meter / curveLength));
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+
+    if (lm.type === 'gate') {
+      // 1. Meter 0 — Hizyaz Smart Gate + EV Hyper-Charging Bays
+      buildArch(
+        34,
+        lm.billboardText?.ar ?? lm.name.ar,
+        lm.billboardText?.en ?? lm.name.en,
+        lm.accentColor,
+        false,
+      );
+      // Side EV hyper-charging canopies
+      const canopyGeo = trackGeo(new THREE.BoxGeometry(6.5, 0.5, 16));
+      const chargerGeo = trackGeo(new THREE.BoxGeometry(1.1, 2.8, 0.7));
+      for (const side of [-1, 1]) {
+        const bay = new THREE.Group();
+        bay.position.copy(_pt).addScaledVector(_right, (city.baseRoadWidth * 0.5 + 8.5) * side);
+        bay.position.z -= 16;
+        const canopy = new THREE.Mesh(canopyGeo, darkMetalMat);
+        canopy.position.y = 5.4;
+        bay.add(canopy);
+        const strip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.7, 0.2, 16.2)), railGlowCyan);
+        strip.position.y = 5.1;
+        bay.add(strip);
+        for (const zOff of [-5, 0, 5]) {
+          const ch = new THREE.Mesh(chargerGeo, stoneGoldMat);
+          ch.position.set(0, 1.4, zOff);
+          bay.add(ch);
+        }
+        root.add(bay);
+      }
+    } else if (lm.type === 'roundabout' || lm.type === 'hub') {
+      // 2. Dar Salm (450m) & 4. Al-Misbahi (1550m)
+      const g = new THREE.Group();
+      g.position.copy(_pt);
+
+      // Wide glowing roundabout plaza apron under the road
+      const plazaGeo = trackGeo(new THREE.CylinderGeometry(lm.roundaboutRadius ?? 20, (lm.roundaboutRadius ?? 20) + 3, 0.22, 28));
+      const plazaMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1b212c', roughness: 0.65, metalness: 0.35 }));
+      const plaza = new THREE.Mesh(plazaGeo, plazaMat);
+      plaza.position.y = -0.14;
+      g.add(plaza);
+
+      // Overhead futuristic sculptural ring arch
+      const ringGeo = trackGeo(new THREE.TorusGeometry(20.5, 0.72, 10, 42, Math.PI));
+      const ring = new THREE.Mesh(ringGeo, lm.type === 'hub' ? railGlowGold : railGlowCyan);
+      ring.lookAt(_tan.x, 0, _tan.z);
+      ring.position.y = 0.5;
+      g.add(ring);
+
+      // Rotating geometric Yemeni star centerpiece suspended high above the lanes
+      const monument = new THREE.Group();
+      monument.position.set(0, 12.8, 0);
+      const starA = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(2.6, 0)), lm.type === 'hub' ? stoneGoldMat : railGlowCyan);
+      const starB = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(3.8, 0.25, 8, 6)), railGlowGold);
+      monument.add(starA, starB);
+      g.add(monument);
+      roundaboutMonuments.push(monument);
+
+      // Bilingual landmark arch sign ahead
+      buildArch(lm.meter - 28, lm.name.ar, lm.name.en, lm.accentColor, false);
+
+      if (lm.type === 'hub') {
+        // Extra giant neon billboards for Al-Misbahi commercial hub
+        for (const side of [-1, 1]) {
+          const shop = city.shopSigns[side > 0 ? 0 : 2];
+          const tex = signGen.createLandmarkBanner(shop.textAr, shop.textEn, shop.accentColor, shop.bgColor);
+          const bbMat = trackMat(new THREE.MeshStandardMaterial({ map: tex, emissive: shop.accentColor, emissiveMap: tex, emissiveIntensity: 1.3 }));
+          const bb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(16, 4.5, 0.5)), bbMat);
+          bb.position.set(side * 24, 15, -18);
+          bb.rotation.y = side * -0.4;
+          g.add(bb);
+        }
+      }
+
+      root.add(g);
+    } else if (lm.type === 'corridor') {
+      // 3. Meter 1000 — Al-Sabeen Smart Hospital (left) & Eco-Park (right)
+      const g = new THREE.Group();
+      g.position.copy(_pt);
+
+      // Hospital (Left)
+      const hosp = new THREE.Group();
+      hosp.position.addScaledVector(_right, -34);
+      const hBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(24, 18, 36)), gypsumMat);
+      hBase.position.y = 9;
+      hosp.add(hBase);
+
+      const hBand = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(24.6, 1.4, 36.6)),
+        trackMat(new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#10b981', emissiveIntensity: 1.6 })),
+      );
+      hBand.position.y = 16.5;
+      hosp.add(hBand);
+
+      // Glowing green medical cross facing road
+      const crossMat = trackMat(new THREE.MeshStandardMaterial({ color: '#34d399', emissive: '#10b981', emissiveIntensity: 2.2 }));
+      const crossV = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 5.2, 1.6)), crossMat);
+      crossV.position.set(12.2, 11.5, 0);
+      const crossH = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 1.6, 5.2)), crossMat);
+      crossH.position.set(12.2, 11.5, 0);
+      hosp.add(crossV, crossH);
+
+      // Rooftop Medical Drone Helipad
+      const pad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(6, 6, 0.4, 20)), darkMetalMat);
+      pad.position.y = 18.2;
+      const padRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(4.6, 0.25, 8, 28)), crossMat);
+      padRing.rotation.x = Math.PI / 2;
+      padRing.position.y = 18.5;
+      hosp.add(pad, padRing);
+      g.add(hosp);
+
+      // Hospital bilingual sign
+      const hTex = signGen.createShopSign('مستشفى السبعين الذكي', 'AL-SABEEN SMART HOSPITAL', '#34d399', '#0b221a');
+      const hSignMat = trackMat(new THREE.MeshStandardMaterial({ map: hTex, emissive: '#10b981', emissiveMap: hTex, emissiveIntensity: 0.9 }));
+      const hSign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(11, 3.6, 0.4)), hSignMat);
+      hSign.position.set(-20.5, 7.5, 16);
+      hSign.rotation.y = Math.PI / 2;
+      g.add(hSign);
+
+      // Al-Sabeen Eco-Park Pavilion Dome (Right)
+      const eco = new THREE.Group();
+      eco.position.addScaledVector(_right, 30);
+      const dome = new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(10, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2)),
+        trackMat(new THREE.MeshStandardMaterial({ color: '#06b6d4', emissive: '#0891b2', emissiveIntensity: 0.55, wireframe: false, transparent: true, opacity: 0.62, roughness: 0.15 })),
+      );
+      eco.add(dome);
+      const domeRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(10, 0.45, 8, 28)), railGlowCyan);
+      domeRing.rotation.x = Math.PI / 2;
+      domeRing.position.y = 0.4;
+      eco.add(domeRing);
+      g.add(eco);
+
+      root.add(g);
+    } else if (lm.type === 'heritage_finish') {
+      // 5. Meter 2200 — Bab Al-Yemen Heritage Finish Arch + Checkered Line + Drone Light Show
+      buildArch(lm.meter, lm.name.ar, lm.name.en, lm.accentColor, true);
+
+      // Checkered Finish Line decal across road
+      const finTex = signGen.createFinishLineTexture();
+      const finMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          map: finTex,
+          roughness: 0.4,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        }),
+      );
+      const finPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(roadWidthAt(lm.meter) - 1, 6)), finMat);
+      finPlane.rotation.x = -Math.PI / 2;
+      finPlane.position.set(_pt.x, _pt.y + 0.06, _pt.z);
+      root.add(finPlane);
+
+      // Celebratory Drone Light Show in twilight sky above Bab Al-Yemen
+      droneShowGroup.position.set(_pt.x, _pt.y + 34, _pt.z - 28);
+      const droneGeo = trackGeo(new THREE.SphereGeometry(0.65, 8, 8));
+      const droneCols = ['#fbbf24', '#38bdf8', '#34d399', '#fb7185'];
+      for (let d = 0; d < 42; d++) {
+        const ang = (d / 42) * Math.PI * 2;
+        const ringR = d % 2 === 0 ? 18 : 11;
+        const dMat = trackMat(
+          new THREE.MeshBasicMaterial({ color: droneCols[d % droneCols.length] }),
+        );
+        const dot = new THREE.Mesh(droneGeo, dMat);
+        dot.position.set(Math.cos(ang) * ringR, Math.sin(ang * 2) * 5.5 + (d % 3) * 2, Math.sin(ang) * 7);
+        droneShowGroup.add(dot);
+      }
+      root.add(droneShowGroup);
+    }
+  }
+
+  // 8. ELEVATED HIGH-SPEED MONORAIL (AL-SABEEN CORRIDOR)
+  const [mStart, mEnd] = city.monorailRange;
+  const monoPts: THREE.Vector3[] = [];
+  for (let m = mStart; m <= mEnd; m += 95) {
+    const t = Math.min(0.995, m / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    monoPts.push(
+      new THREE.Vector3(
+        _pt.x + _right.x * 18.5,
+        _pt.y + 11.2,
+        _pt.z + _right.z * 18.5,
+      ),
+    );
+  }
+  const monorailCurve = new THREE.CatmullRomCurve3(monoPts);
+  const trackTubeGeo = trackGeo(new THREE.TubeGeometry(monorailCurve, 64, 0.72, 6, false));
+  root.add(new THREE.Mesh(trackTubeGeo, stoneGoldMat));
+
+  // Monorail support pylons
+  const monoPylonGeo = trackGeo(new THREE.CylinderGeometry(0.65, 1.0, 11.5, 8));
+  monoPts.forEach((mp) => {
+    const p = new THREE.Mesh(monoPylonGeo, darkMetalMat);
+    p.position.set(mp.x, mp.y - 5.75, mp.z);
+    root.add(p);
+  });
+
+  // Animated sleek gliding monorail train
+  const monorailTrain = new THREE.Group();
+  const carGeo = trackGeo(new THREE.BoxGeometry(2.6, 2.2, 11.5));
+  const carMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f8fafc', metalness: 0.7, roughness: 0.2 }));
+  const stripeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#06b6d4', emissive: '#06b6d4', emissiveIntensity: 1.8 }));
+  for (let c = 0; c < 3; c++) {
+    const car = new THREE.Mesh(carGeo, carMat);
+    car.position.z = (c - 1) * 12.2;
+    const stripe = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.75, 0.38, 11.2)), stripeMat);
+    stripe.position.set(0, -0.35, 0);
+    car.add(stripe);
+    monorailTrain.add(car);
+  }
+  monorailTrain.position.copy(monorailCurve.getPointAt(0));
+  monorailTrain.lookAt(monorailCurve.getPointAt(0.02));
+  root.add(monorailTrain);
+
+  // 9. OPTIONAL NITRO JUMP RAMP (AL-MISBAHI)
+  const rampChevronTex = signGen.createRampChevronTexture();
+  const rampSurfaceMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: rampChevronTex,
+      emissive: '#06b6d4',
+      emissiveMap: rampChevronTex,
+      emissiveIntensity: 1.05,
+      roughness: 0.3,
+    }),
+  );
+
+  for (const ramp of city.jumpRamps) {
+    const tMid = Math.min(0.995, (ramp.meter + ramp.length * 0.5) / curveLength);
+    curve.getPointAt(tMid, _pt);
+    curve.getTangentAt(tMid, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+
+    const wedgeShape = new THREE.Shape();
+    wedgeShape.moveTo(0, 0);
+    wedgeShape.lineTo(ramp.length, 0);
+    wedgeShape.lineTo(ramp.length, ramp.height);
+    wedgeShape.closePath();
+
+    const rampGeo = trackGeo(
+      new THREE.ExtrudeGeometry(wedgeShape, {
+        depth: ramp.width,
+        bevelEnabled: false,
+      }),
+    );
+    // Align ramp facing forward along +Z before lookAt
+    rampGeo.translate(-ramp.length * 0.5, 0, -ramp.width * 0.5);
+    rampGeo.rotateY(-Math.PI / 2);
+
+    const mesh = new THREE.Mesh(rampGeo, rampSurfaceMat);
+    mesh.position.copy(_pt).addScaledVector(_right, ramp.laneOffset);
+    mesh.lookAt(mesh.position.x + _tan.x * 10, mesh.position.y, mesh.position.z + _tan.z * 10);
+    root.add(mesh);
+  }
+
+  // 10. COLLECTIBLE SOLAR ENERGY ORBS
+  const orbs: EnergyOrb[] = [];
+  const orbCoreGeo = trackGeo(new THREE.OctahedronGeometry(0.9, 1));
+  const orbRingGeo = trackGeo(new THREE.TorusGeometry(1.25, 0.08, 6, 18));
+  const orbCoreMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#fde68a',
+      emissive: '#f59e0b',
+      emissiveIntensity: 2.0,
+      roughness: 0.15,
+    }),
+  );
+  const orbRingMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#06b6d4',
+      emissive: '#06b6d4',
+      emissiveIntensity: 1.8,
+      roughness: 0.2,
+    }),
+  );
+
+  for (let i = 0; i < city.orbCount; i++) {
+    const dist = 75 + (i / city.orbCount) * (city.totalMeters - 165);
+    const laneOffset = ((i % 3) - 1) * 5.2;
+    const t = Math.min(0.995, dist / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(orbCoreGeo, orbCoreMat);
+    const ring = new THREE.Mesh(orbRingGeo, orbRingMat);
+    ring.rotation.x = Math.PI / 3;
+    g.add(core, ring);
+    const baseY = _pt.y + 1.55;
+    g.position.set(_pt.x + _right.x * laneOffset, baseY, _pt.z + _right.z * laneOffset);
+    root.add(g);
+
+    orbs.push({
+      mesh: g,
+      distanceMeters: dist,
+      laneOffset,
+      collected: false,
+      baseY,
+    });
+  }
+
+  // 11. AUTONOMOUS FLYING SKY-TAXIS & UPPER-SKYLINE DRONES
+  const skyTaxis: SkyTaxi[] = [];
+  const taxiHullGeo = trackGeo(new THREE.BoxGeometry(3.2, 0.85, 5.4));
+  const taxiWingGeo = trackGeo(new THREE.BoxGeometry(5.2, 0.16, 1.8));
+  const taxiBeaconGeo = trackGeo(new THREE.SphereGeometry(0.28, 6, 6));
+  const taxiBodyMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#e2e8f0',
+      metalness: 0.72,
+      roughness: 0.18,
+      clearcoat: 0.9,
+    }),
+  );
+  const taxiGlowCyan = trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
+  const taxiGlowAmber = trackMat(new THREE.MeshBasicMaterial({ color: '#fbbf24' }));
+
+  for (let st = 0; st < 14; st++) {
+    const g = new THREE.Group();
+    const hull = new THREE.Mesh(taxiHullGeo, taxiBodyMat);
+    const wings = new THREE.Mesh(taxiWingGeo, darkMetalMat);
+    wings.position.y = -0.15;
+    const beaconL = new THREE.Mesh(taxiBeaconGeo, st % 2 === 0 ? taxiGlowCyan : taxiGlowAmber);
+    beaconL.position.set(-2.5, -0.15, 0);
+    const beaconR = new THREE.Mesh(taxiBeaconGeo, st % 2 === 0 ? taxiGlowAmber : taxiGlowCyan);
+    beaconR.position.set(2.5, -0.15, 0);
+    const thrusters = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.2, 0.25, 0.25)), taxiGlowCyan);
+    thrusters.position.set(0, -0.1, 2.75);
+    g.add(hull, wings, beaconL, beaconR, thrusters);
+
+    const baseMeter = 120 + (st / 14) * (city.totalMeters - 260);
+    const altitude = 28 + (st % 5) * 6.5;
+    const lateralSpan = 26 + (st % 3) * 14;
+    const direction: 1 | -1 = st % 2 === 0 ? 1 : -1;
+
+    skyTaxis.push({
+      mesh: g,
+      baseMeter,
+      meterOffset: st * 17,
+      altitude,
+      lateralSpan,
+      phase: st * 1.13,
+      speed: 22 + (st % 4) * 7,
+      direction,
+    });
+    root.add(g);
+  }
+
+  // 12. SUBTLE FLOATING GOLDEN SUNSET DUST & LIGHT MOTES
+  const dustCount = 260;
+  const dustPositions = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    const meter = rand() * city.totalMeters;
+    const t = Math.min(0.999, meter / curveLength);
+    curve.getPointAt(t, _pt);
+    dustPositions[i * 3] = _pt.x + (rand() - 0.5) * 110;
+    dustPositions[i * 3 + 1] = _pt.y + 2 + rand() * 34;
+    dustPositions[i * 3 + 2] = _pt.z + (rand() - 0.5) * 50;
+  }
+  const dustGeo = trackGeo(new THREE.BufferGeometry());
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+  const dustTex = signGen.createSoftParticleTexture();
+  const dustMaterial = trackMat(
+    new THREE.PointsMaterial({
+      map: dustTex,
+      color: '#ffd89a',
+      size: 1.35,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+    }),
+  );
+  const dustPoints = new THREE.Points(dustGeo, dustMaterial);
+  root.add(dustPoints);
+
+  return {
+    root,
+    curve,
+    curveLength,
+    roadWidthAt,
+    orbs,
+    monorailTrain,
+    monorailCurve,
+    windTurbineBlades,
+    droneShowGroup,
+    roundaboutMonuments,
+    skyTaxis,
+    dustPoints,
+    dustMaterial,
+    emissiveMaterials,
+    rampChevronTex,
+    resetOrbs: () => {
+      for (const orb of orbs) {
+        orb.collected = false;
+        orb.mesh.visible = true;
+      }
+    },
+    dispose: () => {
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+    },
+  };
+}

@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Production build outputs
+dist/
+build/
+coverage/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Android / Capacitor build artifacts
+android/app/build/
+android/.gradle/
+android/build/
+android/local.properties
+*.apk
+*.aab
+
+# Logs & Playwright artifacts
+*.log
+.playwright-cli/
+
+# OS & editor temp files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,35 @@
+{
+  "id": "./",
+  "name": "اليمن 2076: آفاق المستقبل | Yemen 2076: Future Horizons",
+  "short_name": "اليمن 2076",
+  "description": "Offline-first bilingual 3D driving adventure across Neo-Heritage Solarpunk Sanaa in 2076.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0a0f1c",
+  "theme_color": "#0a0f1c",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    {
+      "src": "./pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

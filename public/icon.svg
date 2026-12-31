@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0e1424"/>
+      <stop offset="55%" stop-color="#1e2438"/>
+      <stop offset="100%" stop-color="#6b3e26"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#sky)"/>
+  <!-- Qamariyah Arch -->
+  <path d="M116 368 V248 A140 140 0 0 1 396 248 V368 Z" fill="none" stroke="url(#gold)" stroke-width="20"/>
+  <path d="M156 368 V252 A100 100 0 0 1 356 252 V368" fill="none" stroke="#06b6d4" stroke-width="8" opacity="0.85"/>
+  <!-- Solar Road perspective -->
+  <path d="M210 368 L256 218 L302 368 Z" fill="#181c26" stroke="#fbbf24" stroke-width="4"/>
+  <line x1="256" y1="240" x2="256" y2="356" stroke="#06b6d4" stroke-width="6" stroke-dasharray="14 14"/>
+  <!-- Qamariyah sun rays -->
+  <circle cx="256" cy="204" r="22" fill="#fbbf24"/>
+  <path d="M256 140 L264 172 L248 172 Z M200 162 L226 184 L214 194 Z M312 162 L298 194 L286 184 Z" fill="#fbbf24" opacity="0.9"/>
+  <!-- 2076 Label -->
+  <text x="256" y="438" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="800" font-size="68" fill="#f5efe6" letter-spacing="6">2076</text>
+</svg>

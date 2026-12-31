@@ -1,0 +1,95 @@
+name: Build Offline Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Ensure Capacitor packages are installed
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const all = Object.assign({}, pkg.dependencies, pkg.devDependencies);
+            const needed = ['@capacitor/core', '@capacitor/android', '@capacitor/cli'].filter((p) => !all[p]);
+            console.log(needed.join(' '));
+          " > /tmp/cap_pkgs.txt
+          NEEDED="$(cat /tmp/cap_pkgs.txt)"
+          if [ -n "$NEEDED" ]; then
+            npm install --no-audit --no-fund $NEEDED
+          fi
+
+      - name: Initialize and sync Android project
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Lock Android orientation to sensorLandscape
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          node -e "
+            const fs = require('fs');
+            let xml = fs.readFileSync('$MANIFEST', 'utf8');
+            if (xml.includes('android:screenOrientation=')) {
+              xml = xml.replace(/android:screenOrientation=\"[^\"]*\"/g, 'android:screenOrientation=\"sensorLandscape\"');
+            } else {
+              xml = xml.replace(
+                /(<activity[^>]*android:name=\"\.MainActivity\")/,
+                '\$1 android:screenOrientation=\"sensorLandscape\"'
+              );
+            }
+            fs.writeFileSync('$MANIFEST', xml, 'utf8');
+          "
+
+      - name: Build Offline Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yemen-2076-Offline-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
