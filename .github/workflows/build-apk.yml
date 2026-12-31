@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - master
   workflow_dispatch:
 
 jobs:
@@ -14,27 +15,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: '22'
 
-      - name: Setup Java 17 (Temurin)
+      - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
 
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci || npm install --no-audit --no-fund --legacy-peer-deps
           else
-            npm install
+            npm install --no-audit --no-fund --legacy-peer-deps
           fi
 
       - name: Typecheck
@@ -43,18 +46,19 @@ jobs:
       - name: Build production web bundle
         run: npm run build
 
-      - name: Ensure Capacitor packages are installed
+      - name: Ensure Capacitor 7 packages are installed
         run: |
-          node -e "
+          NEEDED=$(node -e "
             const fs = require('fs');
             const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
             const all = Object.assign({}, pkg.dependencies, pkg.devDependencies);
-            const needed = ['@capacitor/core', '@capacitor/android', '@capacitor/cli'].filter((p) => !all[p]);
-            console.log(needed.join(' '));
-          " > /tmp/cap_pkgs.txt
-          NEEDED="$(cat /tmp/cap_pkgs.txt)"
+            const list = ['@capacitor/core', '@capacitor/android', '@capacitor/cli']
+              .filter((p) => !all[p])
+              .map((p) => p + '@7');
+            process.stdout.write(list.join(' '));
+          ")
           if [ -n "$NEEDED" ]; then
-            npm install --no-audit --no-fund $NEEDED
+            npm install --no-save --no-audit --no-fund --legacy-peer-deps $NEEDED
           fi
 
       - name: Initialize and sync Android project
@@ -66,26 +70,30 @@ jobs:
 
       - name: Lock Android orientation to sensorLandscape
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          node -e "
-            const fs = require('fs');
-            let xml = fs.readFileSync('$MANIFEST', 'utf8');
-            if (xml.includes('android:screenOrientation=')) {
-              xml = xml.replace(/android:screenOrientation=\"[^\"]*\"/g, 'android:screenOrientation=\"sensorLandscape\"');
-            } else {
-              xml = xml.replace(
-                /(<activity[^>]*android:name=\"\.MainActivity\")/,
-                '\$1 android:screenOrientation=\"sensorLandscape\"'
-              );
-            }
-            fs.writeFileSync('$MANIFEST', xml, 'utf8');
-          "
+          node <<'EOF'
+          const fs = require('fs');
+          const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+          let xml = fs.readFileSync(manifestPath, 'utf8');
+          if (xml.includes('android:screenOrientation=')) {
+            xml = xml.replace(
+              /android:screenOrientation="[^"]*"/g,
+              'android:screenOrientation="sensorLandscape"'
+            );
+          } else {
+            xml = xml.replace(
+              /(<activity[^>]*android:name="\.MainActivity")/,
+              '$1 android:screenOrientation="sensorLandscape"'
+            );
+          }
+          fs.writeFileSync(manifestPath, xml, 'utf8');
+          console.log('Locked MainActivity orientation to sensorLandscape');
+          EOF
 
       - name: Build Offline Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
