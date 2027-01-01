@@ -15,6 +15,7 @@ import { useI18n } from '../i18n/I18nContext';
 import { ControlMode, GraphicsQuality } from '../types/game';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { APP_VERSION } from '../config/version';
+import { isNativeAndroid } from '../utils/appUpdater';
 
 interface SettingsModalProps {
   open: boolean;
@@ -30,6 +31,7 @@ interface SettingsModalProps {
   autoAccelerate: boolean;
   onToggleAutoAccelerate: () => void;
   onResetSave: () => void;
+  onOpenUpdater: () => void;
   onUiClick: () => void;
 }
 
@@ -68,11 +70,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   autoAccelerate,
   onToggleAutoAccelerate,
   onResetSave,
+  onOpenUpdater,
   onUiClick,
 }) => {
   const { t, language, setLanguage } = useI18n();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIosGuide, setShowIosGuide] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const nativeAndroid = isNativeAndroid();
   const [gyroNotice, setGyroNotice] = useState<string | null>(null);
 
   if (!open) return null;
@@ -302,7 +307,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* PWA Install & Reset Save */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10">
-            {!isInstalled && (isInstallable || isIOS) ? (
+            <button
+              type="button"
+              onClick={() => {
+                onUiClick();
+                onOpenUpdater();
+              }}
+              className="inline-flex items-center gap-2 rounded-lg bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/35 transition-colors hover:bg-amber-500/30 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{language === 'ar' ? `التحديثات · v${APP_VERSION}` : `Updates · v${APP_VERSION}`}</span>
+            </button>
+            {!nativeAndroid && !isInstalled && (isInstallable || isIOS) ? (
               <button
                 type="button"
                 onClick={() => {
@@ -327,12 +343,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               type="button"
               onClick={() => {
                 onUiClick();
+                if (!confirmReset) {
+                  setConfirmReset(true);
+                  return;
+                }
+                setConfirmReset(false);
                 onResetSave();
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-[#c9bfa9] transition-colors hover:bg-white/8 hover:text-amber-300 whitespace-nowrap"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                confirmReset
+                  ? 'bg-rose-600 text-white hover:bg-rose-500'
+                  : 'text-[#c9bfa9] hover:bg-white/8 hover:text-amber-300'
+              }`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>{t.resetSave}</span>
+              <span>
+                {confirmReset
+                  ? language === 'ar'
+                    ? 'تأكيد المسح؟'
+                    : 'Confirm Reset?'
+                  : t.resetSave}
+              </span>
             </button>
           </div>
         </div>

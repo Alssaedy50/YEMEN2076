@@ -31,7 +31,7 @@ export async function toggleFullscreenLandscape(): Promise<boolean> {
           // Orientation lock unsupported (e.g. desktop / iOS Safari / iframe)
         }
       }
-      return true;
+      return isFullscreenActive();
     } else {
       if (typeof document.exitFullscreen === 'function') {
         await document.exitFullscreen();

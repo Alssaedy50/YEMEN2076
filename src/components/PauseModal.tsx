@@ -1,11 +1,12 @@
 import React from 'react';
-import { Home, Play, RotateCcw } from 'lucide-react';
+import { Home, Play, RotateCcw, Settings } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 
 interface PauseModalProps {
   open: boolean;
   onResume: () => void;
   onRestart: () => void;
+  onOpenSettings: () => void;
   onMainMenu: () => void;
 }
 
@@ -13,6 +14,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   open,
   onResume,
   onRestart,
+  onOpenSettings,
   onMainMenu,
 }) => {
   const { t } = useI18n();
@@ -43,6 +45,14 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           >
             <RotateCcw className="h-4 w-4" />
             <span>{t.restart}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-white/8 px-5 py-3 text-sm font-semibold text-[#e5dccd] transition-colors hover:bg-white/14"
+          >
+            <Settings className="h-4 w-4" />
+            <span>{t.settings}</span>
           </button>
           <button
             type="button"

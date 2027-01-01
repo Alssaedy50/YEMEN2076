@@ -4,6 +4,8 @@ import { HUD } from './components/HUD';
 import { PauseModal } from './components/PauseModal';
 import { ResultCard } from './components/ResultCard';
 import { SettingsModal } from './components/SettingsModal';
+import { UpdateModal } from './components/UpdateModal';
+import { fetchLatestGitHubRelease, ReleaseInfo } from './utils/appUpdater';
 import { StartScreen } from './components/StartScreen';
 import { WebGLErrorBoundary, WebGLRecoveryScreen } from './components/WebGLErrorBoundary';
 import { DEFAULT_VEHICLE, SANAA_2076 } from './data/cities/sanaa2076';
@@ -45,6 +47,8 @@ function GameShell() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [updaterOpen, setUpdaterOpen] = useState(false);
+  const [latestRelease, setLatestRelease] = useState<ReleaseInfo | null>(null);
   const [webglLost, setWebglLost] = useState(false);
   const [mountNonce, setMountNonce] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -97,8 +101,19 @@ function GameShell() {
     soundRef.current?.setMuted(save.musicMuted, save.sfxMuted);
   }, [save.musicMuted, save.sfxMuted]);
 
+  // Silent non-blocking check for newer GitHub Release (strictly offline-safe)
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    void fetchLatestGitHubRelease(6000)
+      .then((info) => {
+        if (info.isNewer) setLatestRelease(info);
+      })
+      .catch(() => {});
+  }, []);
+
   const handleStart = useCallback(() => {
     soundRef.current?.unlock();
+    soundRef.current?.setPaused(false);
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -111,12 +126,15 @@ function GameShell() {
   const handlePause = useCallback(() => {
     if (gameStateRef.current !== 'playing') return;
     setGameState('paused');
+    soundRef.current?.setPaused(true);
     sceneRef.current?.pause();
   }, []);
 
   const handleResume = useCallback(() => {
     if (gameStateRef.current !== 'paused') return;
+    setSettingsOpen(false);
     setGameState('playing');
+    soundRef.current?.setPaused(false);
     sceneRef.current?.resume();
   }, []);
 
@@ -196,7 +214,11 @@ function GameShell() {
       const code = e.code;
       const state = gameStateRef.current;
 
-      if (state === 'title' && (code === 'Enter' || code === 'Space') && !settingsOpen) {
+      if ((state === 'title' || state === 'gameover') && (code === 'Enter' || code === 'Space') && !settingsOpen && !updaterOpen) {
+        const active = document.activeElement;
+        if (active instanceof HTMLButtonElement && active.dataset.start !== 'true') {
+          return;
+        }
         e.preventDefault();
         handleStart();
         return;
@@ -230,6 +252,7 @@ function GameShell() {
       }
 
       soundRef.current?.unlock();
+    soundRef.current?.setPaused(false);
       if (code === 'KeyW' || code === 'ArrowUp') sceneRef.current?.setInput({ throttle: true });
       if (code === 'KeyS' || code === 'ArrowDown') sceneRef.current?.setInput({ brake: true });
       if (code === 'KeyA' || code === 'ArrowLeft') sceneRef.current?.setInput({ left: true });
@@ -268,12 +291,21 @@ function GameShell() {
       }
       return;
     }
+    let zeroOffset: number | null = null;
     const handleOrientation = (e: DeviceOrientationEvent) => {
       const gamma = e.gamma ?? 0;
       const beta = e.beta ?? 0;
-      // Use beta when device is held in landscape orientation
       const isLandscape = window.innerWidth > window.innerHeight;
-      const tiltDeg = isLandscape ? beta : gamma;
+      const angle =
+        typeof screen !== 'undefined' && screen.orientation
+          ? screen.orientation.angle
+          : (window as Window & { orientation?: number }).orientation ?? 0;
+      const landscapeSign = angle === 270 || angle === -90 ? -1 : 1;
+      const rawTilt = isLandscape ? beta * landscapeSign : gamma;
+      if (zeroOffset === null) {
+        zeroOffset = Math.max(-15, Math.min(15, rawTilt));
+      }
+      const tiltDeg = rawTilt - zeroOffset;
       const normalized = Math.max(-1, Math.min(1, tiltDeg / 22));
       sceneRef.current?.setInput({ analogSteer: Math.abs(normalized) < 0.08 ? 0 : normalized });
     };
@@ -284,6 +316,7 @@ function GameShell() {
   const handleTouchControl = useCallback(
     (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro', active: boolean) => {
       soundRef.current?.unlock();
+    soundRef.current?.setPaused(false);
       sceneRef.current?.setInput({ [key]: active });
     },
     [],
@@ -291,11 +324,13 @@ function GameShell() {
 
   const handleAnalogSteer = useCallback((steer: number) => {
     soundRef.current?.unlock();
+    soundRef.current?.setPaused(false);
     sceneRef.current?.setInput({ analogSteer: steer });
   }, []);
 
   const handleUiClick = useCallback(() => {
     soundRef.current?.unlock();
+    soundRef.current?.setPaused(false);
     soundRef.current?.playUiClick();
   }, []);
 
@@ -338,6 +373,8 @@ function GameShell() {
             onToggleFullscreen={handleToggleFullscreen}
             onStart={handleStart}
             onOpenSettings={() => setSettingsOpen(true)}
+          onOpenUpdater={() => setUpdaterOpen(true)}
+          updateAvailable={Boolean(latestRelease?.isNewer)}
             onUiClick={handleUiClick}
           />
         )}

@@ -27,6 +27,7 @@ export class SoundManager {
   private sfxMuted = false;
   private unlocked = false;
   private running = false;
+  private paused = false;
 
   constructor(musicMuted = false, sfxMuted = false) {
     this.musicMuted = musicMuted;
@@ -133,7 +134,7 @@ export class SoundManager {
     const bassNotes = [73.42, 73.42, 77.78, 73.42];
 
     this.musicInterval = window.setInterval(() => {
-      if (!this.ctx || !this.musicGain || this.musicMuted || this.ctx.state !== 'running') return;
+      if (!this.ctx || !this.musicGain || this.musicMuted || this.paused || this.ctx.state !== 'running') return;
       const now = this.ctx.currentTime;
 
       const noteFreq = arpNotes[this.musicStep % arpNotes.length];
@@ -187,6 +188,18 @@ export class SoundManager {
     }
     if (this.sfxGain) {
       this.sfxGain.gain.setTargetAtTime(sfxMuted ? 0 : 0.45, now, 0.04);
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(paused || this.musicMuted ? 0 : 0.22, now, 0.05);
+    }
+    if (paused) {
+      this.setEngineRunning(false);
     }
   }
 

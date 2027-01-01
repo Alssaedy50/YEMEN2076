@@ -76,7 +76,7 @@ export const ResultCard: React.FC<ResultCardProps> = ({
         </div>
 
         {/* Metrics grid (clean tabular numerals, zero nested boxes clutter) */}
-        <div className="grid grid-cols-2 gap-x-6 gap-y-4 px-6 py-5 sm:grid-cols-4 border-b border-white/10">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-4 px-6 py-5 sm:grid-cols-5 border-b border-white/10">
           <div className="text-center">
             <div className="text-xs text-[#b8afa0]">{t.completionTime}</div>
             <div className="font-numeral mt-1 text-xl font-bold text-[#f5efe6]">
@@ -100,6 +100,12 @@ export const ResultCard: React.FC<ResultCardProps> = ({
             <div className="text-xs text-[#b8afa0]">{t.orbsCollected}</div>
             <div className="font-numeral mt-1 text-xl font-bold text-emerald-300">
               {summary.orbsCollected}
+            </div>
+          </div>
+          <div className="text-center col-span-2 sm:col-span-1">
+            <div className="text-xs text-[#b8afa0]">{t.collisions}</div>
+            <div className="font-numeral mt-1 text-xl font-bold text-rose-300">
+              {summary.collisions}
             </div>
           </div>
         </div>

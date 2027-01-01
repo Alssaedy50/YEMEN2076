@@ -127,7 +127,29 @@ jobs:
             );
           }
           fs.writeFileSync(manifestPath, xml, 'utf8');
-          console.log('Locked MainActivity orientation to sensorLandscape');
+          // 3. Ensure INTERNET & REQUEST_INSTALL_PACKAGES permissions exist for in-app ZIP updater
+          if (!xml.includes('android.permission.REQUEST_INSTALL_PACKAGES')) {
+            xml = xml.replace(
+              '<application',
+              '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n\n    <application'
+            );
+          }
+          fs.writeFileSync(manifestPath, xml, 'utf8');
+
+          // 4. Copy native AppUpdaterPlugin & MainActivity and ensure FileProvider covers cache updates dir
+          const javaPkgDir = 'android/app/src/main/java/com/yemen2076/futurehorizons';
+          fs.mkdirSync(javaPkgDir, { recursive: true });
+          fs.copyFileSync('native-android/AppUpdaterPlugin.java', `${javaPkgDir}/AppUpdaterPlugin.java`);
+          fs.copyFileSync('native-android/MainActivity.java', `${javaPkgDir}/MainActivity.java`);
+
+          const xmlDir = 'android/app/src/main/res/xml';
+          fs.mkdirSync(xmlDir, { recursive: true });
+          fs.writeFileSync(
+            `${xmlDir}/file_paths.xml`,
+            '<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n    <external-files-path name="my_images" path="." />\n    <cache-path name="updates_cache" path="." />\n</paths>\n',
+            'utf8'
+          );
+          console.log('Injected AppUpdaterPlugin, permissions, file_paths.xml & sensorLandscape');
           EOF
 
       - name: Generate official Android icons and Splash Screen
@@ -207,6 +229,7 @@ jobs:
         id: build_apk
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -231,8 +254,12 @@ jobs:
           fi
           cp app/build/outputs/apk/release/app-release.apk "../dist-apk/Yemen2076.apk"
           rm -f app/release.keystore
+          cd ../dist-apk
+          APK_SHA=$(sha256sum Yemen2076.apk | awk '{print $1}')
+          printf '{"version":"%s","versionCode":%s,"apkName":"Yemen2076.apk","sha256":"%s"}\n' "$APP_VERSION" "$APP_VERSION_CODE" "$APK_SHA" > manifest.json
+          python3 -c "import zipfile; z=zipfile.ZipFile('Yemen2076.zip','w',zipfile.ZIP_DEFLATED,compresslevel=6); z.write('Yemen2076.apk'); z.write('manifest.json'); z.close()"
           echo "build_type=release-signed" >> "$GITHUB_OUTPUT"
-          ls -lh "../dist-apk/Yemen2076.apk"
+          ls -lh Yemen2076.apk Yemen2076.zip
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
@@ -250,6 +277,7 @@ jobs:
         run: |
           TAG="v${APP_VERSION}"
           APK_FILE="dist-apk/Yemen2076.apk"
+          ZIP_FILE="dist-apk/Yemen2076.zip"
           NOTES=$(cat <<EON
           ## اليمن 2076: آفاق المستقبل | Yemen 2076: Future Horizons — ${TAG}
 
@@ -262,10 +290,10 @@ jobs:
           EON
           )
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_FILE" --clobber
+            gh release upload "$TAG" "$APK_FILE" "$ZIP_FILE" --clobber
             gh release edit "$TAG" --title "Yemen 2076 ${TAG} (Build ${APP_VERSION_CODE})" --notes "$NOTES"
           else
-            gh release create "$TAG" "$APK_FILE" \
+            gh release create "$TAG" "$APK_FILE" "$ZIP_FILE" \
               --title "Yemen 2076 ${TAG} (Build ${APP_VERSION_CODE})" \
               --notes "$NOTES"
           fi

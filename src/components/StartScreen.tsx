@@ -14,6 +14,7 @@ import { ProvincePreview, SaveData } from '../types/game';
 import { YEMEN_PROVINCES } from '../data/cities/sanaa2076';
 import { formatRaceTime } from '../engine/gameRules';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { isNativeAndroid } from '../utils/appUpdater';
 
 interface StartScreenProps {
   save: SaveData;
@@ -21,6 +22,8 @@ interface StartScreenProps {
   onToggleFullscreen: () => void;
   onStart: () => void;
   onOpenSettings: () => void;
+  onOpenUpdater: () => void;
+  updateAvailable?: boolean;
   onUiClick: () => void;
 }
 
@@ -41,10 +44,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onToggleFullscreen,
   onStart,
   onOpenSettings,
+  onOpenUpdater,
+  updateAvailable,
   onUiClick,
 }) => {
   const { t, language, toggleLanguage } = useI18n();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const nativeAndroid = isNativeAndroid();
   const [selectedProvince, setSelectedProvince] = useState<ProvincePreview>(YEMEN_PROVINCES[0]);
   const [showIosGuide, setShowIosGuide] = useState(false);
 
@@ -102,7 +108,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
         {/* Right Utility Icons (clean, never crowded) */}
         <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {!isInstalled && (isInstallable || isIOS) && (
+          {!nativeAndroid && !isInstalled && (isInstallable || isIOS) && (
             <button
               type="button"
               onClick={() => {
@@ -303,17 +309,47 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
         {/* Primary CTA + Flat Desktop Hint */}
         <div className="pointer-events-auto flex flex-col items-stretch gap-1.5 sm:items-end shrink-0">
+          {updateAvailable && (
+            <button
+              type="button"
+              onClick={() => {
+                onUiClick();
+                onOpenUpdater();
+              }}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-cyan-500/20 px-3 py-1.5 text-xs font-bold text-cyan-200 ring-1 ring-cyan-400/40 hover:bg-cyan-500/30"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{language === 'ar' ? 'تحديث جديد متوفر' : 'New Update Available'}</span>
+            </button>
+          )}
           <button
             type="button"
             data-start="true"
             onClick={() => {
               onUiClick();
+              if (!selectedProvince.unlocked) {
+                setSelectedProvince(YEMEN_PROVINCES[0]);
+                return;
+              }
               onStart();
             }}
-            className="inline-flex h-12 sm:h-14 items-center justify-center gap-2 rounded-xl bg-amber-500 px-7 text-base sm:text-lg font-extrabold text-[#0e1016] shadow-[0_8px_24px_rgba(245,158,11,0.38)] transition-colors hover:bg-amber-400 active:bg-amber-600 whitespace-nowrap"
+            className={`inline-flex h-12 sm:h-14 items-center justify-center gap-2 rounded-xl px-7 text-base sm:text-lg font-extrabold transition-colors whitespace-nowrap ${
+              selectedProvince.unlocked
+                ? 'bg-amber-500 text-[#0e1016] shadow-[0_8px_24px_rgba(245,158,11,0.38)] hover:bg-amber-400 active:bg-amber-600'
+                : 'bg-white/12 text-[#e5dccd] ring-1 ring-amber-400/40 hover:bg-white/18'
+            }`}
           >
-            <Play className="h-5 w-5 fill-current" />
-            <span>{t.playNow}</span>
+            {selectedProvince.unlocked ? (
+              <>
+                <Play className="h-5 w-5 fill-current" />
+                <span>{t.playNow}</span>
+              </>
+            ) : (
+              <>
+                <Lock className="h-4 w-4 text-amber-300" />
+                <span>{language === 'ar' ? 'قريباً · العودة لصنعاء' : 'Coming Soon · Drive Sanaa'}</span>
+              </>
+            )}
           </button>
           <p className="hidden text-center text-[11px] text-[#d6ccb9] hud-text-shadow lg:block lg:text-end whitespace-nowrap">
             {t.desktopHint}

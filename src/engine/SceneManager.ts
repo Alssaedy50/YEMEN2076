@@ -80,6 +80,7 @@ export class SceneManager {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private skyMat: THREE.ShaderMaterial;
+  private skyDome: THREE.Mesh;
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private fog: THREE.FogExp2;
@@ -113,6 +114,7 @@ export class SceneManager {
   private trauma = 0;
   private damageFlash = 0;
   private hudEmitTimer = 0;
+  private guardrailSoundCooldown = 0;
   private bannerTimer = 0;
   private activeBanner: { landmark: LandmarkNode; isNew: boolean } | null = null;
   private triggeredThisRun = new Set<string>();
@@ -254,8 +256,11 @@ export class SceneManager {
         }
       `,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 24, 16), this.skyMat);
-    this.scene.add(skyDome);
+    this.skyMat.depthWrite = false;
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(260, 24, 16), this.skyMat);
+    this.skyDome.renderOrder = -1;
+    this.skyDome.frustumCulled = false;
+    this.scene.add(this.skyDome);
 
     // Warm/cool 3-point lighting rig (1 shadow-casting directional key + Hemisphere fill)
     this.hemiLight = new THREE.HemisphereLight(
@@ -313,6 +318,7 @@ export class SceneManager {
     }
 
     // Paint initial frame synchronously so the canvas is never blank on mount
+    this.skyDome.position.copy(this.camera.position);
     this.renderer.render(this.scene, this.camera);
 
     // Responsive ResizeObserver
@@ -453,6 +459,15 @@ export class SceneManager {
     this.vehicleState = createInitialVehicleState();
     this.activeBanner = null;
     this.bannerTimer = 0;
+    this.damageFlash = 0;
+    this.trauma = 0;
+    this.currentFov = 62;
+    this.guardrailSoundCooldown = 0;
+    this.traffic.reset();
+    for (const orb of this.world.orbs) {
+      orb.collected = false;
+      orb.mesh.visible = true;
+    }
     this.updateDynamicLighting(0);
     this.syncPlayerTransform();
   }
@@ -504,6 +519,12 @@ export class SceneManager {
     _tmpColB.set(end.sunColor);
     this.sunLight.color.copy(_tmpColA).lerp(_tmpColB, progress);
     this.skyMat.uniforms.uSunColor.value.copy(this.sunLight.color);
+    const sunDir = this.skyMat.uniforms.uSunDir.value as THREE.Vector3;
+    sunDir.set(
+      THREE.MathUtils.lerp(start.sunPosition[0], end.sunPosition[0], progress),
+      THREE.MathUtils.lerp(start.sunPosition[1], end.sunPosition[1], progress),
+      THREE.MathUtils.lerp(start.sunPosition[2], end.sunPosition[2], progress),
+    ).normalize();
     this.sunLight.intensity = THREE.MathUtils.lerp(start.sunIntensity, end.sunIntensity, progress);
 
     _tmpColA.set(start.hemiSky);
@@ -720,9 +741,13 @@ export class SceneManager {
 
       this.wheelRotation -= this.vehicleState.forwardSpeed * dt * 1.95;
 
-      if (step.bouncedGuardrail) {
-        this.trauma = Math.min(1, this.trauma + 0.32);
-        this.damageFlash = 0.35;
+      if (this.guardrailSoundCooldown > 0) {
+        this.guardrailSoundCooldown = Math.max(0, this.guardrailSoundCooldown - dt);
+      }
+      if (step.bouncedGuardrail && this.guardrailSoundCooldown <= 0) {
+        this.guardrailSoundCooldown = 0.38;
+        this.trauma = Math.min(1, this.trauma + 0.28);
+        this.damageFlash = 0.32;
         this.sound.playCollision();
         this.vibrate(25);
       }
@@ -916,6 +941,7 @@ export class SceneManager {
       this.camera.lookAt(center.x, center.y + 9, center.z - 12);
     }
 
+    this.skyDome.position.copy(this.camera.position);
     this.renderer.render(this.scene, this.camera);
     this.scheduleNextFrame();
   };
@@ -989,7 +1015,8 @@ export class SceneManager {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     if (!this.disposed) {
-      this.renderer.render(this.scene, this.camera);
+      this.skyDome.position.copy(this.camera.position);
+    this.renderer.render(this.scene, this.camera);
     }
   }
 
@@ -1010,6 +1037,7 @@ export class SceneManager {
     this.traffic.dispose();
     this.particles.dispose();
     this.signGen.dispose();
+    this.skyDome.geometry.dispose();
     this.skyMat.dispose();
     this.scene.environment?.dispose();
     this.renderer.dispose();

@@ -13,6 +13,7 @@ import { useI18n } from '../i18n/I18nContext';
 import { ControlMode, HudSnapshot, LandmarkNode } from '../types/game';
 import { formatRaceTime } from '../engine/gameRules';
 import { SteeringWheel } from './SteeringWheel';
+import { isNativeAndroid } from '../utils/appUpdater';
 
 interface HUDProps {
   snapshot: HudSnapshot;
@@ -42,6 +43,9 @@ export const HUD: React.FC<HUDProps> = ({
   onAnalogSteer,
 }) => {
   const { t, language } = useI18n();
+  const showTouchControls =
+    typeof window !== 'undefined' &&
+    (isNativeAndroid() || window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
 
   const bindPress = (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro') => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -289,7 +293,7 @@ export const HUD: React.FC<HUDProps> = ({
       {/* ERGONOMIC BOTTOM CONTROLS (Always fixed LTR positions: Steering Bottom-Left, Pedals Bottom-Right) */}
       <div
         dir="ltr"
-        className="pointer-events-none flex items-end justify-between gap-3 w-full lg:hidden"
+        className={`pointer-events-none flex items-end justify-between gap-3 w-full ${showTouchControls ? "" : "lg:hidden"}`}
       >
         {/* BOTTOM-LEFT: Arrows OR Steering Wheel OR COMPLETELY HIDDEN in Gyroscope mode */}
         <div className="pointer-events-auto flex items-end">
