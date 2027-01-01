@@ -159,19 +159,36 @@ export async function tryLoadVehicleGlb(
           }
         });
 
-        // Subtle 2076 Underglow Neon Ground Halo & Side Bars
+        // Soft radial-gradient 2076 Underglow Neon Halo (diffused glow, zero hard box edges)
         const underglowColor = customization?.underglowColor ?? '#06b6d4';
+        let glowTex: THREE.CanvasTexture | null = null;
+        if (typeof document !== 'undefined') {
+          const gc = document.createElement('canvas');
+          gc.width = 128;
+          gc.height = 256;
+          const gctx = gc.getContext('2d');
+          if (gctx) {
+            const grad = gctx.createRadialGradient(64, 128, 12, 64, 128, 64);
+            grad.addColorStop(0, 'rgba(255,255,255,0.85)');
+            grad.addColorStop(0.45, 'rgba(255,255,255,0.35)');
+            grad.addColorStop(1, 'rgba(255,255,255,0)');
+            gctx.fillStyle = grad;
+            gctx.fillRect(0, 0, 128, 256);
+            glowTex = new THREE.CanvasTexture(gc);
+          }
+        }
         const underglowMat = new THREE.MeshBasicMaterial({
           color: underglowColor === 'none' ? '#06b6d4' : underglowColor,
+          map: glowTex ?? undefined,
           transparent: true,
-          opacity: 0.42,
+          opacity: 0.55,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
         });
         mats.push(underglowMat);
 
-        const underglowGeo = new THREE.PlaneGeometry(2.15, 4.35);
+        const underglowGeo = new THREE.PlaneGeometry(3.0, 5.4);
         underglowGeo.rotateX(-Math.PI * 0.5);
         geos.push(underglowGeo);
         const underglowMesh = new THREE.Mesh(underglowGeo, underglowMat);

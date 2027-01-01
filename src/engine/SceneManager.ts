@@ -367,6 +367,7 @@ export class SceneManager {
       this.city.totalMeters,
       this.city.trafficCount,
       this.city.baseRoadWidth,
+      this.world.branches.map((b) => ({ curve: b.curve, roadWidth: b.roadWidth })),
     );
     this.scene.add(this.traffic.group);
 
@@ -1239,6 +1240,8 @@ export class SceneManager {
         this.roadNet,
         this.city.jumpRamps,
         dt,
+        1960,
+        this.isWetRoad,
       );
 
       this.wheelRotation -= this.vehicleState.speed * dt * 1.95;
@@ -1274,7 +1277,22 @@ export class SceneManager {
         this.vehicleState.lateralOffset,
         this.vehicleState.verticalOffset,
         Math.abs(this.vehicleState.speed),
+        this.vehicleState.worldX,
+        this.vehicleState.worldZ,
       );
+
+      // Tire drift smoke puffs alongside sparks on hard turns & wet slides
+      if (this.vehicleState.driftIntensity > 0.25 && Math.abs(this.vehicleState.speed) > 12 && Math.random() < 0.65) {
+        const backX = Math.sin(this.vehicleState.heading) * 1.9;
+        const backZ = Math.cos(this.vehicleState.heading) * 1.9;
+        _pOrigin.set(
+          this.vehicleState.worldX + backX + (Math.random() - 0.5) * 1.4,
+          this.vehicleState.worldY + 0.25,
+          this.vehicleState.worldZ + backZ + (Math.random() - 0.5) * 0.6,
+        );
+        _pVel.set((Math.random() - 0.5) * 2.4, 1.2 + Math.random() * 1.5, (Math.random() - 0.5) * 2.4);
+        this.particles.spawn(_pOrigin, _pVel, this.isWetRoad ? 0xcbd5e1 : 0x94a3b8, 0.95, 0.45);
+      }
       if (tHit.collided && this.vehicleState.cooldownBump <= 0) {
         this.collisions++;
         this.vehicleState.cooldownBump = 0.65;
@@ -1611,6 +1629,8 @@ export class SceneManager {
       headingRad: this.vehicleState.heading,
       currentRoadName: this.vehicleState.currentRoadName,
       isReversing: this.vehicleState.isReversing,
+      racePos: this.traffic.getRacePosition(dist).pos,
+      raceTotal: this.traffic.getRacePosition(dist).total,
     });
   }
 

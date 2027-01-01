@@ -1963,8 +1963,8 @@ export function buildCityWorld(
         emissiveIntensity: 1.15,
       }),
     );
-    const tunnelSegments = 8;
-    const tStartM = 630;
+    const tunnelSegments = 6;
+    const tStartM = 1360;
     const tStep = 10;
     for (let ts = 0; ts < tunnelSegments; ts++) {
       const m = tStartM + ts * tStep;
@@ -1985,9 +1985,9 @@ export function buildCityWorld(
       archShell.position.y = 0.2;
       tg.add(archShell);
 
-      // Rock outer shell cladding so tunnel sits convincingly inside hillside
+      // Open-ended hollow arch outer cladding (openEnded = true so road is NEVER blocked!)
       const outerClad = new THREE.Mesh(
-        trackGeo(new THREE.CylinderGeometry(tRadius + 2.8, tRadius + 4.4, tStep + 1.4, 14, 1, false, 0, Math.PI)),
+        trackGeo(new THREE.CylinderGeometry(tRadius + 2.4, tRadius + 3.2, tStep + 1.2, 16, 1, true, 0, Math.PI)),
         tunnelOuterMat,
       );
       outerClad.rotation.z = Math.PI / 2;
@@ -2453,7 +2453,7 @@ export function buildCityWorld(
 
     const gSpan = roadWidthAt(gantryMeter) + 6;
     const gSignTex = signGen.createShopSign(
-      '↑ باب اليمن والسبعين  |  ← شارع حدة 2076',
+      '↑ باب اليمن والزبيري  |  ← شارع حدة الغربي 2076',
       '↑ BAB AL-YEMEN   |   ← HADDA BLVD 2076',
       '#fbbf24',
       '#0b1320',

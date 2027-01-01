@@ -88,19 +88,22 @@ const _pB = new THREE.Vector3();
  * Resolve realistic Sanaa 2076 district/street name along the main North-South spine.
  */
 function getMainSpineStreetName(meter: number): LocalizedText {
-  if (meter < 280) {
-    return { ar: 'طريق حزيز الذكي', en: 'Hizyaz Smart Highway' };
+  if (meter < 320) {
+    return { ar: 'شارع تعز الجنوبي · خط حزيز', en: 'South Taiz St · Hizyaz' };
   }
   if (meter < 680) {
-    return { ar: 'جولة وخط دار سلم', en: 'Dar Salm Interchange' };
+    return { ar: 'جولة دار سلم · تقاطع الخمسين', en: 'Dar Salm · Al-Khamseen' };
   }
-  if (meter < 1300) {
-    return { ar: 'ميدان وخط السبعين', en: 'Al-Sabeen Boulevard' };
+  if (meter < 1220) {
+    return { ar: 'ميدان السبعين · جامع الصالح', en: 'Al-Sabeen · Al-Saleh Mosque' };
   }
-  if (meter < 1850) {
-    return { ar: 'جولة المصباحي', en: 'Al-Misbahi Hub' };
+  if (meter < 1680) {
+    return { ar: 'جولة المصباحي · تقاطع حدة', en: 'Al-Misbahi · Hadda Junction' };
   }
-  return { ar: 'ساحة باب اليمن 2076', en: 'Bab Al-Yemen 2076' };
+  if (meter < 1960) {
+    return { ar: 'شارع الزبيري · قلب صنعاء', en: 'Al-Zubairi Street Corridor' };
+  }
+  return { ar: 'ساحة باب اليمن · صنعاء القديمة', en: 'Bab Al-Yemen · Old Sanaa' };
 }
 
 /**
@@ -303,6 +306,7 @@ export function stepFreeDrivePhysics(
   jumpRamps: JumpRampSpec[],
   dtRaw: number,
   heritageStartMeter = 1960,
+  isWetRoad = false,
 ): StepResult {
   const dt = clamp(dtRaw, 0.001, 0.05);
   let bouncedGuardrail = false;
@@ -325,7 +329,8 @@ export function stepFreeDrivePhysics(
         : 'asphalt';
   state.surfaceType = surfaceType;
 
-  const surfaceGrip = surfaceType === 'shoulder' ? 0.76 : surfaceType === 'heritage_stone' ? 0.92 : 1.0;
+  const baseGrip = surfaceType === 'shoulder' ? 0.76 : surfaceType === 'heritage_stone' ? 0.92 : 1.0;
+  const surfaceGrip = isWetRoad ? baseGrip * 0.78 : baseGrip;
   const surfaceDragBonus = surfaceType === 'shoulder' ? 2.2 : 0;
 
   // Nitro logic (forward only)

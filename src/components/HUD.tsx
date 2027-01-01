@@ -255,11 +255,18 @@ export const HUD: React.FC<HUDProps> = ({
             <div className="text-[9px] sm:text-[10px] font-semibold text-[#c9bfa9] leading-none">
               {t.time}
             </div>
-            <div
-              data-testid="hud-timer"
-              className="font-numeral mt-0.5 text-sm font-bold text-[#fff9ee] sm:text-lg [@media(max-height:500px)]:text-sm leading-none"
-            >
-              {formatRaceTime(snapshot.elapsedSeconds)}
+            <div className="mt-0.5 flex items-center justify-end gap-1.5">
+              {snapshot.racePos !== undefined && snapshot.raceTotal !== undefined && (
+                <span className="font-numeral rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-300 border border-amber-400/30 leading-none">
+                  POS {snapshot.racePos}/{snapshot.raceTotal}
+                </span>
+              )}
+              <div
+                data-testid="hud-timer"
+                className="font-numeral text-sm font-bold text-[#fff9ee] sm:text-lg [@media(max-height:500px)]:text-sm leading-none"
+              >
+                {formatRaceTime(snapshot.elapsedSeconds)}
+              </div>
             </div>
           </div>
         </div>
@@ -420,11 +427,9 @@ export const HUD: React.FC<HUDProps> = ({
                   <span className="font-numeral rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-300 leading-none">
                     {snapshot.isReversing
                       ? 'R'
-                      : snapshot.gear <= 1 && snapshot.rpmRatio > 0.14
-                        ? `G${snapshot.gear}`
-                        : snapshot.gear <= 1
-                          ? 'N'
-                          : `G${snapshot.gear}`}
+                      : snapshot.speedKmh < 1
+                        ? 'N'
+                        : `G${Math.max(1, snapshot.gear)}`}
                   </span>
                   <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300">
                     <Zap className="h-2.5 w-2.5 shrink-0" />

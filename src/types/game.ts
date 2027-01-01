@@ -227,6 +227,8 @@ export interface HudSnapshot {
   headingRad: number;
   currentRoadName: LocalizedText;
   isReversing: boolean;
+  racePos?: number;
+  raceTotal?: number;
 }
 
 export interface RunSummary {
