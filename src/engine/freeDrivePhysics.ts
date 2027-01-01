@@ -91,19 +91,38 @@ function getMainSpineStreetName(meter: number): LocalizedText {
   if (meter < 320) {
     return { ar: 'شارع تعز الجنوبي · خط حزيز', en: 'South Taiz St · Hizyaz' };
   }
-  if (meter < 680) {
-    return { ar: 'جولة دار سلم · تقاطع الخمسين', en: 'Dar Salm · Al-Khamseen' };
+  if (meter < 720) {
+    return { ar: 'جولة دار سلم · مفرق السبعين وتعز', en: 'Dar Salm · Taiz & Al-Sabeen Split' };
   }
-  if (meter < 1220) {
-    return { ar: 'ميدان السبعين · جامع الصالح', en: 'Al-Sabeen · Al-Saleh Mosque' };
+  if (meter < 1360) {
+    return { ar: 'شارع تعز الأوسط · جولة الشميلة', en: 'Central Taiz St · Al-Shamayla' };
   }
-  if (meter < 1680) {
-    return { ar: 'جولة المصباحي · تقاطع حدة', en: 'Al-Misbahi · Hadda Junction' };
-  }
-  if (meter < 1960) {
-    return { ar: 'شارع الزبيري · قلب صنعاء', en: 'Al-Zubairi Street Corridor' };
+  if (meter < 1920) {
+    return { ar: 'شارع تعز · جولة خولان والصافية', en: 'North Taiz St · Khawlan & Al-Safiyah' };
   }
   return { ar: 'ساحة باب اليمن · صنعاء القديمة', en: 'Bab Al-Yemen · Old Sanaa' };
+}
+
+function getBranchStreetName(roadId: string, normT: number, fallback: LocalizedText): LocalizedText {
+  if (roadId === 'sabeen-misbahi-zubairi') {
+    if (normT < 0.22) {
+      return { ar: 'شارع الخمسين · التفرع الغربي', en: 'Al-Khamseen West Link' };
+    }
+    if (normT < 0.48) {
+      return { ar: 'ميدان السبعين · جامع الصالح', en: 'Al-Sabeen · Al-Saleh Mosque' };
+    }
+    if (normT < 0.68) {
+      return { ar: 'جولة المصباحي · تقاطع حدة', en: 'Al-Misbahi Roundabout' };
+    }
+    if (normT < 0.83) {
+      return { ar: 'جولة الرويشان · تقاطع الزبيري', en: 'Al-Ruwaishan Roundabout' };
+    }
+    return { ar: 'شارع الزبيري شرقاً ← باب اليمن', en: 'Al-Zubairi St East → Bab Al-Yemen' };
+  }
+  if (roadId === 'hadda-west-2076') {
+    return { ar: 'شارع وجولة حدة 2076', en: 'Hadda Boulevard 2076' };
+  }
+  return fallback;
 }
 
 /**
@@ -163,7 +182,7 @@ export function buildRoadNetworkIndex(
       const segLen = Math.sqrt(lenSq) || 0.001;
       segments.push({
         roadId: br.id,
-        roadName: br.name,
+        roadName: getBranchStreetName(br.id, (t0 + t1) * 0.5, br.name),
         ax: _pA.x,
         ay: _pA.y,
         az: _pA.z,

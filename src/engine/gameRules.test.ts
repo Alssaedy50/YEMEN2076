@@ -99,9 +99,12 @@ test('all 6 Sanaa 2076 landmarks are detected in sequence', () => {
   assert.deepEqual(order, [
     'hizyaz-gate',
     'dar-salm',
+    'al-shamayla',
     'al-sabeen',
     'hadda-boulevard',
     'al-misbahi',
+    'al-safiyah',
+    'al-ruwaishan',
     'bab-al-yemen',
   ]);
 });

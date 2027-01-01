@@ -2412,37 +2412,31 @@ export function buildCityWorld(
     roundaboutMonuments.push(haddaStar);
     root.add(plazaGroup);
 
-    // Monumental Al-Saleh Mosque 2076 (جامع الصالح 2076) on the east side of Al-Sabeen Corridor
-    const mosqueMeter = 980;
-    const mNorm = Math.min(0.92, Math.max(0.05, mosqueMeter / curveLength));
-    curve.getPointAt(mNorm, _pt);
-    curve.getTangentAt(mNorm, _tan);
-    _right.crossVectors(_tan, _up).normalize();
-    const mosqueSignTex = signGen.createShopSign(
-      'جامع الصالح 2076 · ميدان السبعين',
-      'AL-SALEH MOSQUE 2076 · AL-SABEEN',
-      '#fbbf24',
-      '#121622',
-    );
-    const alSalehMosque = buildAlSalehMosque2076({
-      trackGeo,
-      trackMat,
-      emissiveMaterials,
-      stoneMap: babWallAlbedo,
-      stoneNormal: babWallNormal,
-      signTexture: mosqueSignTex,
-    });
-    const mOffset = roadWidthAt(mosqueMeter) * 0.5 + 48;
-    alSalehMosque.position.copy(_pt).addScaledVector(_right, mOffset);
-    alSalehMosque.position.y = _pt.y;
-    alSalehMosque.lookAt(
-      alSalehMosque.position.x + _tan.x * 20,
-      alSalehMosque.position.y,
-      alSalehMosque.position.z + _tan.z * 20,
-    );
-    root.add(alSalehMosque);
+    // Monumental Al-Saleh Mosque 2076 (جامع الصالح 2076) placed at real Al-Sabeen Square on the Western Corridor
+    if (br.id === 'sabeen-misbahi-zubairi') {
+      const mosqueSignTex = signGen.createShopSign(
+        'جامع الصالح 2076 · ميدان السبعين',
+        'AL-SALEH MOSQUE 2076 · AL-SABEEN',
+        '#fbbf24',
+        '#121622',
+      );
+      const alSalehMosque = buildAlSalehMosque2076({
+        trackGeo,
+        trackMat,
+        emissiveMaterials,
+        stoneMap: babWallAlbedo,
+        stoneNormal: babWallNormal,
+        signTexture: mosqueSignTex,
+      });
+      alSalehMosque.position.set(-205, 0.2, -1080);
+      alSalehMosque.lookAt(-255, 0.2, -1080);
+      root.add(alSalehMosque);
+    }
 
-    // Overhead Directional Highway Gantry just before the West Exit (Al-Sabeen Split)
+    // Overhead Directional Highway Gantry just before Dar Salm West Split (only once for primary branch)
+    if (br.id !== 'sabeen-misbahi-zubairi') {
+      continue;
+    }
     const gantryMeter = Math.max(40, br.exitJunctionMeter - 72);
     const gT = Math.min(0.99, gantryMeter / curveLength);
     curve.getPointAt(gT, _pt);
@@ -2453,8 +2447,8 @@ export function buildCityWorld(
 
     const gSpan = roadWidthAt(gantryMeter) + 6;
     const gSignTex = signGen.createShopSign(
-      '↑ باب اليمن والزبيري  |  ← شارع حدة الغربي 2076',
-      '↑ BAB AL-YEMEN   |   ← HADDA BLVD 2076',
+      '↑ شارع تعز مباشر لباب اليمن  |  ← السبعين · المصباحي · الزبيري',
+      '↑ TAIZ ST → BAB AL-YEMEN  |  ← AL-SABEEN · MISBAHI · ZUBAIRI',
       '#fbbf24',
       '#0b1320',
     );
