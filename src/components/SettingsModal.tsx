@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  ChevronLeft,
+  ArrowLeftRight,
   Compass,
   Download,
   Gauge,
@@ -117,6 +117,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onUiClick();
+          setConfirmReset(false);
           onClose();
         }
       }}
@@ -128,6 +129,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             onClick={() => {
               onUiClick();
+              setConfirmReset(false);
               onClose();
             }}
             aria-label={t.close}
@@ -192,7 +194,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : 'text-[#d9d0c0] hover:bg-white/8'
                 }`}
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ArrowLeftRight className="h-4 w-4" />
                 <span>{t.modeArrows}</span>
               </button>
               <button

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SoundManager } from './audio/SoundManager';
+import { GarageModal } from './components/GarageModal';
 import { HUD } from './components/HUD';
 import { PauseModal } from './components/PauseModal';
 import { ResultCard } from './components/ResultCard';
@@ -8,7 +9,7 @@ import { UpdateModal } from './components/UpdateModal';
 import { fetchLatestGitHubRelease, ReleaseInfo } from './utils/appUpdater';
 import { StartScreen } from './components/StartScreen';
 import { WebGLErrorBoundary, WebGLRecoveryScreen } from './components/WebGLErrorBoundary';
-import { DEFAULT_VEHICLE, SANAA_2076 } from './data/cities/sanaa2076';
+import { getVehicleById, SANAA_2076 } from './data/cities/sanaa2076';
 import { SceneManager } from './engine/SceneManager';
 import { I18nProvider } from './i18n/I18nContext';
 import {
@@ -20,12 +21,19 @@ import {
   Language,
   RunSummary,
   SaveData,
+  VehicleSpec,
 } from './types/game';
 import { isFullscreenActive, toggleFullscreenLandscape } from './utils/fullscreen';
 import { loadSaveData, persistSaveData, resetSaveData } from './utils/storage';
 
 const INITIAL_HUD: HudSnapshot = {
   speedKmh: 0,
+  gear: 1,
+  rpmRatio: 0.14,
+  driftIntensity: 0,
+  surfaceType: 'asphalt',
+  nearMissCount: 0,
+  nearMissFlash: 0,
   distanceMeters: 0,
   totalMeters: SANAA_2076.totalMeters,
   progress: 0,
@@ -47,6 +55,7 @@ function GameShell() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [garageOpen, setGarageOpen] = useState(false);
   const [updaterOpen, setUpdaterOpen] = useState(false);
   const [latestRelease, setLatestRelease] = useState<ReleaseInfo | null>(null);
   const [webglLost, setWebglLost] = useState(false);
@@ -119,6 +128,7 @@ function GameShell() {
     }
     setSummary(null);
     setSettingsOpen(false);
+    setGarageOpen(false);
     setGameState('playing');
     sceneRef.current?.startRun();
   }, []);
@@ -140,8 +150,10 @@ function GameShell() {
 
   const handleMainMenu = useCallback(() => {
     setSettingsOpen(false);
+    setGarageOpen(false);
     setSummary(null);
     setGameState('title');
+    soundRef.current?.setPaused(false);
     sceneRef.current?.returnToTitle();
   }, []);
 
@@ -153,7 +165,7 @@ function GameShell() {
     const manager = new SceneManager({
       container,
       city: SANAA_2076,
-      vehicleSpec: DEFAULT_VEHICLE,
+      vehicleSpec: getVehicleById(saveRef.current.selectedVehicleId),
       sound: soundRef.current,
       initialQuality: saveRef.current.graphicsQuality,
       discoveredLandmarks: saveRef.current.discoveredLandmarks,
@@ -201,6 +213,10 @@ function GameShell() {
   }, [mountNonce, updateSave]);
 
   useEffect(() => {
+    sceneRef.current?.setVehicleSpec(getVehicleById(save.selectedVehicleId));
+  }, [save.selectedVehicleId]);
+
+  useEffect(() => {
     sceneRef.current?.applyGraphicsQuality(save.graphicsQuality);
   }, [save.graphicsQuality]);
 
@@ -214,9 +230,9 @@ function GameShell() {
       const code = e.code;
       const state = gameStateRef.current;
 
-      if ((state === 'title' || state === 'gameover') && (code === 'Enter' || code === 'Space') && !settingsOpen && !updaterOpen) {
+      if ((state === 'title' || state === 'gameover') && (code === 'Enter' || code === 'Space') && !settingsOpen && !garageOpen && !updaterOpen) {
         const active = document.activeElement;
-        if (active instanceof HTMLButtonElement && active.dataset.start !== 'true') {
+        if (active instanceof HTMLButtonElement) {
           return;
         }
         e.preventDefault();
@@ -225,6 +241,14 @@ function GameShell() {
       }
 
       if (code === 'KeyP' || code === 'Escape') {
+        if (garageOpen) {
+          setGarageOpen(false);
+          return;
+        }
+        if (updaterOpen) {
+          setUpdaterOpen(false);
+          return;
+        }
         if (settingsOpen) {
           setSettingsOpen(false);
           return;
@@ -281,7 +305,7 @@ function GameShell() {
       window.removeEventListener('blur', clearAll);
       document.removeEventListener('visibilitychange', clearAll);
     };
-  }, [handlePause, handleResume, handleStart, settingsOpen]);
+  }, [handlePause, handleResume, handleStart, settingsOpen, garageOpen, updaterOpen]);
 
   // Gyroscope steering when mode === 'gyro'
   useEffect(() => {
@@ -330,7 +354,6 @@ function GameShell() {
 
   const handleUiClick = useCallback(() => {
     soundRef.current?.unlock();
-    soundRef.current?.setPaused(false);
     soundRef.current?.playUiClick();
   }, []);
 
@@ -373,8 +396,9 @@ function GameShell() {
             onToggleFullscreen={handleToggleFullscreen}
             onStart={handleStart}
             onOpenSettings={() => setSettingsOpen(true)}
-          onOpenUpdater={() => setUpdaterOpen(true)}
-          updateAvailable={Boolean(latestRelease?.isNewer)}
+            onOpenGarage={() => setGarageOpen(true)}
+            onOpenUpdater={() => setUpdaterOpen(true)}
+            updateAvailable={Boolean(latestRelease?.isNewer)}
             onUiClick={handleUiClick}
           />
         )}
@@ -410,6 +434,16 @@ function GameShell() {
             onMainMenu={handleMainMenu}
           />
         )}
+
+        <GarageModal
+          open={garageOpen}
+          selectedVehicleId={save.selectedVehicleId}
+          onSelect={(vehicle: VehicleSpec) =>
+            updateSave((prev) => ({ ...prev, selectedVehicleId: vehicle.id }))
+          }
+          onClose={() => setGarageOpen(false)}
+          onUiClick={handleUiClick}
+        />
 
         <SettingsModal
           open={settingsOpen}

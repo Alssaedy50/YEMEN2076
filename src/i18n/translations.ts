@@ -85,6 +85,15 @@ export interface Translations {
   muteToggle: string;
   airborne: string;
   resetSave: string;
+  garage: string;
+  garageSubtitle: string;
+  confirmVehicle: string;
+  statAccel: string;
+  statGrip: string;
+  nearMiss: string;
+  nearMisses: string;
+  surfaceShoulder: string;
+  surfaceHeritage: string;
 }
 
 export const translations: Record<Language, Translations> = {
@@ -112,7 +121,7 @@ export const translations: Record<Language, Translations> = {
     off: 'إيقاف',
     controls: 'وضع التوجيه',
     modeArrows: 'أزرار الأسهم',
-    modeWheel: 'السكان',
+    modeWheel: 'المقود (السكان)',
     modeGyro: 'إمالة الهاتف',
     autoAccelerate: 'تسارع تلقائي',
     autoAccelerateNote: 'قيادة مستمرة دون الحاجة لضغط زر التسارع',
@@ -173,6 +182,15 @@ export const translations: Record<Language, Translations> = {
     muteToggle: 'كتم الصوت',
     airborne: 'قفزة نيترو',
     resetSave: 'مسح السجل المحلي',
+    garage: 'المرآب · المركبات',
+    garageSubtitle: 'اختر مركبتك بفيزياء قيادة وتماسك مختلف',
+    confirmVehicle: 'تأكيد الاختيار',
+    statAccel: 'التسارع',
+    statGrip: 'التماسك والثبات',
+    nearMiss: 'تفادٍ قريب! +12 نيترو',
+    nearMisses: 'التفادي القريب',
+    surfaceShoulder: 'حافة ترابية',
+    surfaceHeritage: 'حجر صنعاء القديمة',
   },
   en: {
     appName: 'Yemen 2076',
@@ -259,5 +277,14 @@ export const translations: Record<Language, Translations> = {
     muteToggle: 'Mute Audio',
     airborne: 'Nitro Jump',
     resetSave: 'Reset Local Save',
+    garage: 'Garage · Vehicles',
+    garageSubtitle: 'Pick a ride with unique grip, gears & boost physics',
+    confirmVehicle: 'Confirm Vehicle',
+    statAccel: 'Acceleration',
+    statGrip: 'Grip & Handling',
+    nearMiss: 'Near Miss! +12 Nitro',
+    nearMisses: 'Near Misses',
+    surfaceShoulder: 'Dusty Shoulder',
+    surfaceHeritage: 'Old Sanaa Stone',
   },
 };

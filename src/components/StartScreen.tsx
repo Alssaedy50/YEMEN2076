@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  CarFront,
   Download,
   Globe,
   Lock,
@@ -11,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { ProvincePreview, SaveData } from '../types/game';
-import { YEMEN_PROVINCES } from '../data/cities/sanaa2076';
+import { getVehicleById, YEMEN_PROVINCES } from '../data/cities/sanaa2076';
 import { formatRaceTime } from '../engine/gameRules';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { isNativeAndroid } from '../utils/appUpdater';
@@ -22,6 +23,7 @@ interface StartScreenProps {
   onToggleFullscreen: () => void;
   onStart: () => void;
   onOpenSettings: () => void;
+  onOpenGarage: () => void;
   onOpenUpdater: () => void;
   updateAvailable?: boolean;
   onUiClick: () => void;
@@ -44,6 +46,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onToggleFullscreen,
   onStart,
   onOpenSettings,
+  onOpenGarage,
   onOpenUpdater,
   updateAvailable,
   onUiClick,
@@ -51,6 +54,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const { t, language, toggleLanguage } = useI18n();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const nativeAndroid = isNativeAndroid();
+  const activeVehicle = getVehicleById(save.selectedVehicleId);
   const [selectedProvince, setSelectedProvince] = useState<ProvincePreview>(YEMEN_PROVINCES[0]);
   const [showIosGuide, setShowIosGuide] = useState(false);
 
@@ -307,8 +311,33 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           </div>
         </div>
 
-        {/* Primary CTA + Flat Desktop Hint */}
+        {/* Primary CTA + Compact Studio Vehicle Selector + Flat Desktop Hint */}
         <div className="pointer-events-auto flex flex-col items-stretch gap-1.5 sm:items-end shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              onUiClick();
+              onOpenGarage();
+            }}
+            className="flex items-center gap-2.5 rounded-xl bg-[#0c0f16]/82 border border-amber-400/30 p-1.5 pe-3 text-start shadow-lg transition-colors hover:border-amber-400/70 hover:bg-[#141925]/90"
+          >
+            <img
+              src={activeVehicle.previewImage}
+              alt={activeVehicle.name[language]}
+              className="h-9 w-16 sm:h-10 sm:w-[72px] rounded-lg object-cover shrink-0 bg-black"
+              draggable={false}
+            />
+            <div className="min-w-0 leading-tight">
+              <div className="flex items-center gap-1 text-[10px] font-bold text-amber-300">
+                <CarFront className="h-3 w-3 shrink-0" />
+                <span>{language === 'ar' ? 'المرآب' : 'Garage'}</span>
+              </div>
+              <div className="text-xs font-extrabold text-[#fff9ee] truncate max-w-[140px]">
+                {activeVehicle.name[language]}
+              </div>
+            </div>
+          </button>
+
           {updateAvailable && (
             <button
               type="button"

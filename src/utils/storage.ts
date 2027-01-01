@@ -7,6 +7,7 @@ export const DEFAULT_SAVE: SaveData = {
   graphicsQuality: 'high',
   controlMode: 'arrows',
   autoAccelerate: false,
+  selectedVehicleId: 'al-sanaani-e4',
   musicMuted: false,
   sfxMuted: false,
   bestTimeSeconds: null,
@@ -25,6 +26,12 @@ export function loadSaveData(): SaveData {
     else if (parsed.controlMode === 'gyro') mode = 'gyro';
     else mode = 'arrows'; // migrates legacy 'touch' cleanly
 
+    const allowedVehicles = ['al-sanaani-e4', 'shibam-gt', 'socotra-ev'];
+    const selectedVehicleId =
+      typeof parsed.selectedVehicleId === 'string' && allowedVehicles.includes(parsed.selectedVehicleId)
+        ? parsed.selectedVehicleId
+        : DEFAULT_SAVE.selectedVehicleId;
+
     return {
       language: parsed.language === 'en' ? 'en' : 'ar',
       graphicsQuality:
@@ -35,6 +42,7 @@ export function loadSaveData(): SaveData {
           : 'high',
       controlMode: mode,
       autoAccelerate: Boolean(parsed.autoAccelerate),
+      selectedVehicleId,
       musicMuted: Boolean(parsed.musicMuted),
       sfxMuted: Boolean(parsed.sfxMuted),
       bestTimeSeconds:

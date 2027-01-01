@@ -27,6 +27,7 @@ import { ParticlePool } from './ObjectPool';
 import { buildCityWorld, BuiltCityWorld } from './ProceduralRoadBuilder';
 import { TrafficAI } from './TrafficAI';
 import { buildPlayerSUV, BuiltPlayerVehicle } from './VehicleBuilder';
+import { LoadedGlbVehicle, tryLoadVehicleGlb } from './VehicleModelLoader';
 
 export interface SceneManagerCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -71,7 +72,7 @@ function detectSoftwareWebGL(): boolean {
 export class SceneManager {
   private readonly container: HTMLElement;
   private readonly city: CityConfig;
-  private readonly vehicleSpec: VehicleSpec;
+  private vehicleSpec: VehicleSpec;
   private readonly sound: SoundManager;
   private readonly callbacks: SceneManagerCallbacks;
   private readonly isSoftwareGl: boolean;
@@ -84,10 +85,14 @@ export class SceneManager {
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private fog: THREE.FogExp2;
+  private currentSunOffset = new THREE.Vector3(75, 52, -45);
 
   private signGen: CanvasSignGenerator;
+  private contactShadowTex: THREE.CanvasTexture;
   private world: BuiltCityWorld;
   private player: BuiltPlayerVehicle;
+  private glbVehicle: LoadedGlbVehicle | null = null;
+  private glbLoadToken = 0;
   private traffic: TrafficAI;
   private particles: ParticlePool;
 
@@ -109,12 +114,16 @@ export class SceneManager {
   private elapsedReal = 0;
   private runElapsed = 0;
   private orbsCollected = 0;
+  private nearMissCount = 0;
+  private nearMissFlash = 0;
   private collisions = 0;
   private topSpeedKmh = 0;
   private trauma = 0;
   private damageFlash = 0;
   private hudEmitTimer = 0;
   private guardrailSoundCooldown = 0;
+  private finishDelayTimer = 0;
+  private pendingSummary: RunSummary | null = null;
   private bannerTimer = 0;
   private activeBanner: { landmark: LandmarkNode; isNew: boolean } | null = null;
   private triggeredThisRun = new Set<string>();
@@ -126,6 +135,7 @@ export class SceneManager {
   private currentFov = 62;
   private wheelRotation = 0;
   private exhaustSpawnAccum = 0;
+  private driftSmokeAccum = 0;
 
   constructor(params: {
     container: HTMLElement;
@@ -293,8 +303,10 @@ export class SceneManager {
     this.world = buildCityWorld(this.city, this.signGen);
     this.scene.add(this.world.root);
 
-    this.player = buildPlayerSUV(this.vehicleSpec, this.signGen.createContactShadowTexture());
+    this.contactShadowTex = this.signGen.createContactShadowTexture();
+    this.player = buildPlayerSUV(this.vehicleSpec, this.contactShadowTex);
     this.scene.add(this.player.root);
+    void this.attachGlbIfAvailable(this.vehicleSpec);
 
     this.traffic = new TrafficAI(
       this.world.curve,
@@ -397,6 +409,49 @@ export class SceneManager {
     this.autoAccelerate = enabled;
   }
 
+  public setVehicleSpec(spec: VehicleSpec): void {
+    if (this.vehicleSpec.id === spec.id) return;
+    this.vehicleSpec = spec;
+    const prevPos = this.player.root.position.clone();
+    const prevQuat = this.player.root.quaternion.clone();
+
+    if (this.glbVehicle) {
+      this.glbVehicle.dispose();
+      this.glbVehicle = null;
+    }
+    this.scene.remove(this.player.root);
+    this.player.dispose();
+
+    this.player = buildPlayerSUV(spec, this.contactShadowTex);
+    this.player.root.position.copy(prevPos);
+    this.player.root.quaternion.copy(prevQuat);
+    this.scene.add(this.player.root);
+    this.applyGraphicsQuality(this.graphicsQuality);
+    this.syncPlayerTransform();
+    void this.attachGlbIfAvailable(spec);
+  }
+
+  private async attachGlbIfAvailable(spec: VehicleSpec): Promise<void> {
+    const token = ++this.glbLoadToken;
+    const loaded = await tryLoadVehicleGlb(spec);
+    if (!loaded) return;
+    if (this.disposed || token !== this.glbLoadToken || this.vehicleSpec.id !== spec.id) {
+      loaded.dispose();
+      return;
+    }
+    if (this.glbVehicle) {
+      this.player.root.remove(this.glbVehicle.root);
+      this.glbVehicle.dispose();
+    }
+    // Hide fallback composite body/wheels while keeping headlight cones, nitro flames & shadow
+    this.player.bodyGroup.visible = false;
+    this.player.wheels.forEach((w) => {
+      if (w.parent) w.parent.visible = false;
+    });
+    this.glbVehicle = loaded;
+    this.player.root.add(loaded.root);
+  }
+
   public setInput(partial: Partial<InputState>): void {
     Object.assign(this.input, partial);
   }
@@ -413,13 +468,19 @@ export class SceneManager {
   public startRun(): void {
     this.state = 'playing';
     this.vehicleState = createInitialVehicleState();
+    this.vehicleState.nitro = Math.min(this.vehicleSpec.maxNitro, 65);
     this.clearInput();
     this.runElapsed = 0;
     this.orbsCollected = 0;
+    this.nearMissCount = 0;
+    this.nearMissFlash = 0;
     this.collisions = 0;
     this.topSpeedKmh = 0;
     this.trauma = 0;
     this.damageFlash = 0;
+    this.guardrailSoundCooldown = 0;
+    this.finishDelayTimer = 0;
+    this.pendingSummary = null;
     this.triggeredThisRun.clear();
     this.activeBanner = null;
     this.bannerTimer = 0;
@@ -460,9 +521,13 @@ export class SceneManager {
     this.activeBanner = null;
     this.bannerTimer = 0;
     this.damageFlash = 0;
+    this.nearMissFlash = 0;
+    this.nearMissCount = 0;
     this.trauma = 0;
-    this.currentFov = 62;
+    this.currentFov = this.getBaseFov() - 2;
     this.guardrailSoundCooldown = 0;
+    this.finishDelayTimer = 0;
+    this.pendingSummary = null;
     this.traffic.reset();
     for (const orb of this.world.orbs) {
       orb.collected = false;
@@ -470,6 +535,7 @@ export class SceneManager {
     }
     this.updateDynamicLighting(0);
     this.syncPlayerTransform();
+    this.snapTitleCamera(this.elapsedReal);
   }
 
   private vibrate(pattern: number | number[]): void {
@@ -514,17 +580,19 @@ export class SceneManager {
     _tmpColB.set(end.fogColor);
     this.fog.color.copy(_tmpColA).lerp(_tmpColB, progress);
     this.fog.density = THREE.MathUtils.lerp(start.fogDensity, end.fogDensity, progress);
+    this.scene.background = this.fog.color;
 
+    this.currentSunOffset.set(
+      THREE.MathUtils.lerp(start.sunPosition[0], end.sunPosition[0], progress),
+      THREE.MathUtils.lerp(start.sunPosition[1], end.sunPosition[1], progress),
+      THREE.MathUtils.lerp(start.sunPosition[2], end.sunPosition[2], progress),
+    );
     _tmpColA.set(start.sunColor);
     _tmpColB.set(end.sunColor);
     this.sunLight.color.copy(_tmpColA).lerp(_tmpColB, progress);
     this.skyMat.uniforms.uSunColor.value.copy(this.sunLight.color);
     const sunDir = this.skyMat.uniforms.uSunDir.value as THREE.Vector3;
-    sunDir.set(
-      THREE.MathUtils.lerp(start.sunPosition[0], end.sunPosition[0], progress),
-      THREE.MathUtils.lerp(start.sunPosition[1], end.sunPosition[1], progress),
-      THREE.MathUtils.lerp(start.sunPosition[2], end.sunPosition[2], progress),
-    ).normalize();
+    sunDir.copy(this.currentSunOffset).normalize();
     this.sunLight.intensity = THREE.MathUtils.lerp(start.sunIntensity, end.sunIntensity, progress);
 
     _tmpColA.set(start.hemiSky);
@@ -565,26 +633,56 @@ export class SceneManager {
     this.player.bodyGroup.position.y = this.vehicleState.bounceOffset;
     this.player.bodyGroup.rotation.z = this.vehicleState.rollAngle;
     this.player.bodyGroup.rotation.x = this.vehicleState.pitchAngle;
+    this.player.bodyGroup.rotation.y = this.vehicleState.driftAngle;
 
-    // Front wheel steering & spin
+    // Front wheel steering & spin (procedural + optional GLB)
     for (const fp of this.player.frontWheelPivots) {
       fp.rotation.y = this.vehicleState.steeringAngle;
     }
     for (const w of this.player.wheels) {
       w.rotation.x = this.wheelRotation;
     }
+    if (this.glbVehicle) {
+      this.glbVehicle.root.position.y = this.vehicleState.bounceOffset;
+      this.glbVehicle.root.rotation.set(
+        this.vehicleState.pitchAngle,
+        this.vehicleState.driftAngle,
+        this.vehicleState.rollAngle,
+      );
+      for (const fp of this.glbVehicle.frontWheelPivots) {
+        fp.rotation.y = this.vehicleState.steeringAngle;
+      }
+      for (const w of this.glbVehicle.wheels) {
+        w.rotation.x = this.wheelRotation;
+      }
+      for (const m of this.glbVehicle.brakeLightMats) {
+        m.emissiveIntensity = this.input.brake ? 6.0 : 0.85;
+      }
+    }
 
-    // Dynamic brake light brightness, glowing speed tire-trails & Nitro exhaust cones
-    this.player.brakeLightMat.emissiveIntensity = this.input.brake ? 4.2 : 1.05;
+    // Dynamic brake light brightness, glowing speed/drift tire-trails & Nitro exhaust cones
+    this.player.brakeLightMat.emissiveIntensity = this.input.brake ? 6.0 : 0.85;
+    this.player.brakeLightMat.color.set(this.input.brake ? '#ff4d4d' : '#7f1d1d');
     const kmhNow = speedMsToKmh(this.vehicleState.forwardSpeed);
+    const drifting = this.vehicleState.driftIntensity > 0.25 && !this.vehicleState.isAirborne;
     const trailTarget =
-      this.graphicsQuality !== 'low' && (this.vehicleState.nitroActive || kmhNow > 105)
+      this.graphicsQuality !== 'low' && (this.vehicleState.nitroActive || drifting || kmhNow > 105)
         ? this.vehicleState.nitroActive
-          ? 0.42
-          : clamp((kmhNow - 105) / 65, 0, 0.22)
+          ? 0.45
+          : drifting
+            ? clamp(0.18 + this.vehicleState.driftIntensity * 0.36, 0, 0.52)
+            : clamp((kmhNow - 105) / 65, 0, 0.22)
         : 0;
     this.player.tireTrailMat.opacity = trailTarget;
-    this.player.tireTrailMat.color.set(this.vehicleState.nitroActive ? '#38bdf8' : '#f59e0b');
+    this.player.tireTrailMat.color.set(
+      this.vehicleState.nitroActive
+        ? '#38bdf8'
+        : drifting
+          ? this.vehicleState.surfaceType === 'shoulder'
+            ? '#d6a468'
+            : '#e2e8f0'
+          : '#f59e0b',
+    );
     for (const tr of this.player.tireTrails) {
       tr.visible = trailTarget > 0.01 && !this.vehicleState.isAirborne;
       if (tr.visible) {
@@ -599,12 +697,8 @@ export class SceneManager {
       }
     }
 
-    // Keep shadow camera centered around the player SUV
-    this.sunLight.position.set(
-      this.player.root.position.x + 55,
-      this.player.root.position.y + 48,
-      this.player.root.position.z + 32,
-    );
+    // Keep shadow camera centered around the player SUV following the dynamic sun offset
+    this.sunLight.position.copy(this.player.root.position).add(this.currentSunOffset);
     this.sunLight.target.position.copy(this.player.root.position);
   }
 
@@ -661,10 +755,12 @@ export class SceneManager {
     // Animated jump ramp chevron texture scrolling
     this.world.rampChevronTex.offset.y -= dt * 1.6;
 
-    // Monorail glides along elevated Al-Sabeen track
-    const monoT = (this.elapsedReal * 0.055) % 1;
-    this.world.monorailCurve.getPointAt(monoT, _monoPos);
-    this.world.monorailCurve.getPointAt(Math.min(0.999, monoT + 0.015), _monoLook);
+    // Monorail glides smoothly back and forth along elevated Al-Sabeen track (no instant teleport)
+    const cycle = (this.elapsedReal * 0.048) % 2;
+    const monoT = cycle <= 1 ? cycle : 2 - cycle;
+    const lookDelta = cycle <= 1 ? 0.015 : -0.015;
+    this.world.monorailCurve.getPointAt(clamp(monoT, 0.001, 0.999), _monoPos);
+    this.world.monorailCurve.getPointAt(clamp(monoT + lookDelta, 0.001, 0.999), _monoLook);
     this.world.monorailTrain.position.copy(_monoPos);
     this.world.monorailTrain.lookAt(_monoLook);
 
@@ -744,29 +840,33 @@ export class SceneManager {
       if (this.guardrailSoundCooldown > 0) {
         this.guardrailSoundCooldown = Math.max(0, this.guardrailSoundCooldown - dt);
       }
+      if (step.upshifted) {
+        this.sound.playShiftPop();
+      }
       if (step.bouncedGuardrail && this.guardrailSoundCooldown <= 0) {
         this.guardrailSoundCooldown = 0.38;
         this.trauma = Math.min(1, this.trauma + 0.28);
         this.damageFlash = 0.32;
-        this.sound.playCollision();
+        this.sound.playGuardrailScrape();
         this.vibrate(25);
       }
       if (step.launchedRamp) {
         this.trauma = Math.min(1, this.trauma + 0.2);
-        this.sound.playOrbPickup();
+        this.sound.playJumpWhoosh();
         this.vibrate(30);
       }
       if (step.landed) {
         this.trauma = Math.min(1, this.trauma + 0.38);
-        this.sound.playCollision();
+        this.sound.playLandingThud();
       }
 
-      // Autonomous traffic update & collision check
+      // Autonomous traffic update, collision & high-speed Near Miss bonus
       const tHit = this.traffic.update(
         dt,
         this.vehicleState.distanceMeters,
         this.vehicleState.lateralOffset,
         this.vehicleState.verticalOffset,
+        this.vehicleState.forwardSpeed,
       );
       if (tHit.collided && this.vehicleState.cooldownBump <= 0) {
         this.collisions++;
@@ -785,14 +885,27 @@ export class SceneManager {
           _pVel.set((Math.random() - 0.5) * 14, 3 + Math.random() * 8, (Math.random() - 0.5) * 14);
           this.particles.spawn(_pOrigin, _pVel, 0xfbbf24, 1.1, 0.38);
         }
+      } else if (tHit.nearMiss) {
+        this.nearMissCount++;
+        this.nearMissFlash = 1.0;
+        this.vehicleState.nitro = Math.min(this.vehicleSpec.maxNitro, this.vehicleState.nitro + 12);
+        this.sound.playNearMiss();
+        this.vibrate(20);
+        for (let s = 0; s < 5; s++) {
+          _pOrigin.copy(this.player.root.position);
+          _pOrigin.y += 1.1;
+          _pVel.set((Math.random() - 0.5) * 8, 1.5 + Math.random() * 4, (Math.random() - 0.5) * 8);
+          this.particles.spawn(_pOrigin, _pVel, 0x38bdf8, 0.75, 0.3);
+        }
       }
 
-      // Solar energy orb collection
+      // Solar energy orb collection (includes height check so high jumps clear ground orbs)
       for (const orb of this.world.orbs) {
         if (orb.collected) continue;
         if (
           Math.abs(orb.distanceMeters - this.vehicleState.distanceMeters) < 3.4 &&
-          Math.abs(orb.laneOffset - this.vehicleState.lateralOffset) < 2.65
+          Math.abs(orb.laneOffset - this.vehicleState.lateralOffset) < 2.65 &&
+          Math.abs(this.vehicleState.verticalOffset) < 2.1
         ) {
           orb.collected = true;
           orb.mesh.visible = false;
@@ -810,16 +923,41 @@ export class SceneManager {
         }
       }
 
+      // Tire smoke / desert shoulder dust when drifting or clipping dusty edges
+      if (
+        !this.vehicleState.isAirborne &&
+        (this.vehicleState.driftIntensity > 0.3 ||
+          (this.vehicleState.surfaceType === 'shoulder' && this.vehicleState.forwardSpeed > 14))
+      ) {
+        this.driftSmokeAccum += dt;
+        if (this.driftSmokeAccum > 0.04) {
+          this.driftSmokeAccum = 0;
+          const smokeCol = this.vehicleState.surfaceType === 'shoulder' ? 0xd2a46d : 0xdbe4ee;
+          this.player.exhaustLeft.getWorldPosition(_pOrigin);
+          _pOrigin.x -= 0.42;
+          _pOrigin.y = 0.25;
+          _pVel.set((Math.random() - 0.5) * 2.4, 0.8 + Math.random() * 1.4, (Math.random() - 0.5) * 2.4);
+          this.particles.spawn(_pOrigin, _pVel, smokeCol, 0.95, 0.38);
+
+          this.player.exhaustRight.getWorldPosition(_pOrigin);
+          _pOrigin.x += 0.42;
+          _pOrigin.y = 0.25;
+          _pVel.set((Math.random() - 0.5) * 2.4, 0.9 + Math.random() * 1.5, (Math.random() - 0.5) * 2.4);
+          this.particles.spawn(_pOrigin, _pVel, smokeCol, 0.95, 0.38);
+        }
+      }
+
       // Nitro exhaust particle trails
       if (this.vehicleState.nitroActive) {
         this.exhaustSpawnAccum += dt;
         if (this.exhaustSpawnAccum > 0.025) {
           this.exhaustSpawnAccum = 0;
           this.player.exhaustLeft.getWorldPosition(_pOrigin);
-          _pVel.set((Math.random() - 0.5) * 2, Math.random() * 1.4, (Math.random() - 0.5) * 2);
+          _pVel.set((Math.random() - 0.5) * 2.2, Math.random() * 1.4, (Math.random() - 0.5) * 2.2);
           this.particles.spawn(_pOrigin, _pVel, 0x38bdf8, 0.95, 0.28);
 
           this.player.exhaustRight.getWorldPosition(_pOrigin);
+          _pVel.set((Math.random() - 0.5) * 2.2, Math.random() * 1.6, (Math.random() - 0.5) * 2.2);
           this.particles.spawn(_pOrigin, _pVel, 0xf59e0b, 0.85, 0.26);
         }
       }
@@ -851,7 +989,13 @@ export class SceneManager {
       this.updateDynamicLighting(lightProgress);
 
       this.syncPlayerTransform();
-      this.sound.updateTelemetry(kmh, this.vehicleState.nitroActive);
+      this.sound.updateTelemetry(
+        kmh,
+        this.vehicleState.nitroActive,
+        this.vehicleState.rpmRatio,
+        this.vehicleState.driftIntensity,
+        this.vehicleSpec.gearCount <= 1,
+      );
 
       // Exponentially damped third-person chase camera + Nitro FOV kick + trauma shake
       const t = clamp(this.vehicleState.distanceMeters / this.world.curveLength, 0, 0.998);
@@ -873,6 +1017,7 @@ export class SceneManager {
 
       this.trauma = Math.max(0, this.trauma - dt * 1.9);
       this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
+      this.nearMissFlash = Math.max(0, this.nearMissFlash - dt * 1.15);
       const shake = this.trauma * this.trauma * 0.65;
       if (shake > 0.001) {
         this.camera.position.x += (Math.random() - 0.5) * shake;
@@ -909,18 +1054,21 @@ export class SceneManager {
         }
         const summary = buildRunSummary({
           cityId: this.city.id,
+          vehicleId: this.vehicleSpec.id,
           completionTimeSeconds: this.runElapsed,
           previousBestTime: this.bestTimeSeconds,
           targetTimeSeconds: this.city.targetTimeSeconds,
           topSpeedKmh: this.topSpeedKmh,
           orbsCollected: this.orbsCollected,
+          nearMissCount: this.nearMissCount,
           collisions: this.collisions,
           discoveredLandmarks: Array.from(this.discoveredEver),
           totalLandmarks: this.city.landmarks.length,
         });
         this.bestTimeSeconds = summary.bestTimeSeconds;
+        this.pendingSummary = summary;
+        this.finishDelayTimer = 1.1; // Let player enjoy Bab Al-Yemen banner & drone show briefly!
         this.emitHud();
-        this.callbacks.onFinish(summary);
       } else {
         // Throttled HUD updates (~12Hz) so React never fights 60fps loop
         this.hudEmitTimer += dt;
@@ -930,6 +1078,14 @@ export class SceneManager {
         }
       }
     } else if (this.state === 'gameover') {
+      if (this.pendingSummary) {
+        this.finishDelayTimer -= dt;
+        if (this.finishDelayTimer <= 0) {
+          const summary = this.pendingSummary;
+          this.pendingSummary = null;
+          this.callbacks.onFinish(summary);
+        }
+      }
       // Celebratory orbiting camera around Bab Al-Yemen & Drone Light Show
       const angle = this.elapsedReal * 0.25;
       const center = this.player.root.position;
@@ -989,6 +1145,12 @@ export class SceneManager {
     const dist = Math.min(this.city.totalMeters, Math.max(0, this.vehicleState.distanceMeters));
     this.callbacks.onHudUpdate({
       speedKmh: speedMsToKmh(this.vehicleState.forwardSpeed),
+      gear: this.vehicleState.gear,
+      rpmRatio: this.vehicleState.rpmRatio,
+      driftIntensity: this.vehicleState.driftIntensity,
+      surfaceType: this.vehicleState.surfaceType,
+      nearMissCount: this.nearMissCount,
+      nearMissFlash: this.nearMissFlash,
       distanceMeters: Math.round(dist),
       totalMeters: this.city.totalMeters,
       progress: clamp(dist / this.city.totalMeters, 0, 1),
@@ -1016,7 +1178,7 @@ export class SceneManager {
     this.renderer.setSize(w, h);
     if (!this.disposed) {
       this.skyDome.position.copy(this.camera.position);
-    this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, this.camera);
     }
   }
 
@@ -1032,6 +1194,8 @@ export class SceneManager {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
+    this.glbVehicle?.dispose();
+    this.glbVehicle = null;
     this.world.dispose();
     this.player.dispose();
     this.traffic.dispose();

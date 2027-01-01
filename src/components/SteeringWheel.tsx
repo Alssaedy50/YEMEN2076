@@ -96,6 +96,26 @@ export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, lab
     startSpringBack();
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let next = angleRef.current;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      next = Math.max(-MAX_ANGLE_DEG, next - 20);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      next = Math.min(MAX_ANGLE_DEG, next + 20);
+    } else if (e.key === 'Home' || e.key === 'End' || e.key === ' ') {
+      e.preventDefault();
+      next = 0;
+    } else {
+      return;
+    }
+    stopSpring();
+    angleRef.current = next;
+    setDisplayAngle(next);
+    onSteerChange(next / MAX_ANGLE_DEG);
+  };
+
   return (
     <div
       ref={wheelRef}
@@ -105,6 +125,7 @@ export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, lab
       aria-valuemin={-100}
       aria-valuemax={100}
       aria-valuenow={Math.round((displayAngle / MAX_ANGLE_DEG) * 100)}
+      onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerEnd}

@@ -76,35 +76,45 @@ export const ResultCard: React.FC<ResultCardProps> = ({
         </div>
 
         {/* Metrics grid (clean tabular numerals, zero nested boxes clutter) */}
-        <div className="grid grid-cols-2 gap-x-4 gap-y-4 px-6 py-5 sm:grid-cols-5 border-b border-white/10">
+        <div className="grid grid-cols-3 gap-x-3 gap-y-4 px-5 py-5 sm:grid-cols-6 border-b border-white/10">
           <div className="text-center">
-            <div className="text-xs text-[#b8afa0]">{t.completionTime}</div>
-            <div className="font-numeral mt-1 text-xl font-bold text-[#f5efe6]">
+            <div className="text-[11px] text-[#b8afa0]">{t.completionTime}</div>
+            <div className="font-numeral mt-1 text-lg font-bold text-[#f5efe6]">
               {formatRaceTime(summary.completionTimeSeconds)}
             </div>
           </div>
           <div className="text-center">
-            <div className="text-xs text-[#b8afa0]">{t.topSpeed}</div>
-            <div className="font-numeral mt-1 text-xl font-bold text-cyan-300">
+            <div className="text-[11px] text-[#b8afa0]">{t.topSpeed}</div>
+            <div className="font-numeral mt-1 text-lg font-bold text-cyan-300">
               {summary.topSpeedKmh}
-              <span className="ms-1 text-xs font-normal text-[#b8afa0]">{t.speedUnit}</span>
+              <span className="ms-0.5 text-[10px] font-normal text-[#b8afa0]">{t.speedUnit}</span>
             </div>
           </div>
           <div className="text-center">
-            <div className="text-xs text-[#b8afa0]">{t.landmarks}</div>
-            <div className="font-numeral mt-1 text-xl font-bold text-amber-300">
+            <div className="text-[11px] text-[#b8afa0]">{t.landmarks}</div>
+            <div className="font-numeral mt-1 text-lg font-bold text-amber-300">
               {summary.discoveredLandmarks.length}/{summary.totalLandmarks}
             </div>
           </div>
           <div className="text-center">
-            <div className="text-xs text-[#b8afa0]">{t.orbsCollected}</div>
-            <div className="font-numeral mt-1 text-xl font-bold text-emerald-300">
+            <div className="text-[11px] text-[#b8afa0]">{t.orbsCollected}</div>
+            <div className="font-numeral mt-1 text-lg font-bold text-emerald-300">
               {summary.orbsCollected}
             </div>
           </div>
-          <div className="text-center col-span-2 sm:col-span-1">
-            <div className="text-xs text-[#b8afa0]">{t.collisions}</div>
-            <div className="font-numeral mt-1 text-xl font-bold text-rose-300">
+          <div className="text-center">
+            <div className="text-[11px] text-[#b8afa0]">{t.nearMisses}</div>
+            <div className="font-numeral mt-1 text-lg font-bold text-sky-300">
+              {summary.nearMissCount}
+            </div>
+          </div>
+          <div className="text-center">
+            <div className="text-[11px] text-[#b8afa0]">{t.collisions}</div>
+            <div
+              className={`font-numeral mt-1 text-lg font-bold ${
+                summary.collisions === 0 ? 'text-emerald-300' : 'text-rose-300'
+              }`}
+            >
               {summary.collisions}
             </div>
           </div>

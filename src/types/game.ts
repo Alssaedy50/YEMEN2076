@@ -119,17 +119,32 @@ export interface ProvincePreview {
   mapCoords: { x: number; y: number };
 }
 
+export type VehicleBodyStyle = 'suv' | 'coupe' | 'hyper_suv';
+
+export type RoadSurfaceType = 'asphalt' | 'shoulder' | 'heritage_stone';
+
 export interface VehicleSpec {
   id: string;
+  bodyStyle: VehicleBodyStyle;
+  drivetrain: LocalizedText;
+  tagline: LocalizedText;
+  previewImage: string;
+  /** Optional local GLB path inside public/models/ (auto-loaded when hasExternalModel is true) */
+  modelUrl?: string;
+  hasExternalModel?: boolean;
   name: LocalizedText;
-  maxSpeedMs: number; // ~190 km/h normal
-  nitroMaxSpeedMs: number; // ~260 km/h nitro
+  maxSpeedMs: number; // ~166-198 km/h normal
+  nitroMaxSpeedMs: number; // ~245-285 km/h nitro
   accelerationMs2: number;
   nitroAccelerationMs2: number;
   brakingMs2: number;
   dragCoeff: number;
   steerRate: number;
   lateralMaxSpeed: number;
+  gripCoeff: number;
+  driftFactor: number;
+  gearCount: number;
+  maxRpm: number;
   maxNitro: number;
   nitroDrainPerSec: number;
   nitroPassiveRegenPerSec: number;
@@ -137,6 +152,8 @@ export interface VehicleSpec {
   bodyColor: string;
   trimColor: string;
   accentColor: string;
+  rimColor: string;
+  caliperColor: string;
 }
 
 export interface SaveData {
@@ -144,6 +161,7 @@ export interface SaveData {
   graphicsQuality: GraphicsQuality;
   controlMode: ControlMode;
   autoAccelerate: boolean;
+  selectedVehicleId: string;
   musicMuted: boolean;
   sfxMuted: boolean;
   bestTimeSeconds: number | null;
@@ -154,6 +172,12 @@ export interface SaveData {
 
 export interface HudSnapshot {
   speedKmh: number;
+  gear: number;
+  rpmRatio: number; // [0..1]
+  driftIntensity: number; // [0..1]
+  surfaceType: RoadSurfaceType;
+  nearMissCount: number;
+  nearMissFlash: number; // [0..1]
   distanceMeters: number;
   totalMeters: number;
   progress: number;
@@ -174,11 +198,13 @@ export interface HudSnapshot {
 
 export interface RunSummary {
   cityId: string;
+  vehicleId: string;
   completionTimeSeconds: number;
   bestTimeSeconds: number;
   isNewRecord: boolean;
   topSpeedKmh: number;
   orbsCollected: number;
+  nearMissCount: number;
   collisions: number;
   discoveredLandmarks: string[];
   totalLandmarks: number;

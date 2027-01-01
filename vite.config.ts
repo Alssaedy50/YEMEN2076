@@ -13,16 +13,19 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.png', 'apple-touch-icon.png', 'manifest.json'],
+        includeAssets: ['favicon.png', 'apple-touch-icon.png'],
         manifest: {
           id: './',
           name: 'اليمن 2076: آفاق المستقبل | Yemen 2076: Future Horizons',
           short_name: 'اليمن 2076',
           description: 'Offline-first 3D driving adventure across Neo-Heritage Solarpunk Sanaa in 2076.',
+          lang: 'ar',
+          dir: 'rtl',
           theme_color: '#0a0f1c',
           background_color: '#0a0f1c',
           display: 'standalone',
           orientation: 'landscape',
+          categories: ['games', 'entertainment'],
           start_url: './',
           scope: './',
           icons: [
@@ -47,8 +50,8 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,json,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,json,woff,woff2,glb}'],
+          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         },
         devOptions: {
           enabled: false,

@@ -10,7 +10,8 @@ import {
   speedMsToKmh,
   stepVehiclePhysics,
 } from './gameRules';
-import { DEFAULT_VEHICLE, SANAA_2076 } from '../data/cities/sanaa2076';
+import { DEFAULT_VEHICLE, SANAA_2076, VEHICLES } from '../data/cities/sanaa2076';
+import { resolveRoadSurface } from './gameRules';
 
 test('vehicle accelerates forward and advances distance along Sanaa corridor', () => {
   const state = createInitialVehicleState();
@@ -117,17 +118,21 @@ test('rank calculation and run summary record handling work accurately', () => {
 
   const summary = buildRunSummary({
     cityId: SANAA_2076.id,
+    vehicleId: DEFAULT_VEHICLE.id,
     completionTimeSeconds: 58.4,
     previousBestTime: 64.2,
     targetTimeSeconds: 65,
     topSpeedKmh: 215,
     orbsCollected: 14,
+    nearMissCount: 3,
     collisions: 1,
     discoveredLandmarks: SANAA_2076.landmarks.map((l) => l.id),
     totalLandmarks: 5,
   });
   assert.equal(summary.isNewRecord, true);
   assert.equal(summary.bestTimeSeconds, 58.4);
+  assert.equal(summary.nearMissCount, 3);
+  assert.equal(summary.vehicleId, DEFAULT_VEHICLE.id);
   assert.equal(summary.rank, 'S');
   assert.equal(formatRaceTime(62.45), '01:02.4');
 });
@@ -161,5 +166,62 @@ test('spring-damper suspension reacts to nitro squat, braking dive, and steering
     );
   }
   assert.ok(state.pitchAngle < -0.02, 'expected nose-dive under hard braking');
+});
+
+test('Sim-Cade transmission upshifts gears while EV stays in single speed', () => {
+  const coupe = VEHICLES.find((v) => v.id === 'shibam-gt')!;
+  const ev = VEHICLES.find((v) => v.id === 'socotra-ev')!;
+
+  const cState = createInitialVehicleState();
+  let upshifted = false;
+  for (let i = 0; i < 160; i++) {
+    const res = stepVehiclePhysics(
+      cState,
+      { throttle: true, brake: false, left: false, right: false, nitro: false },
+      coupe,
+      12,
+      [],
+      0.02,
+    );
+    if (res.upshifted) upshifted = true;
+  }
+  assert.equal(upshifted, true, 'expected GT coupe to upshift during acceleration');
+  assert.ok(cState.gear >= 3, `expected gear >= 3, got ${cState.gear}`);
+
+  const eState = createInitialVehicleState();
+  for (let i = 0; i < 80; i++) {
+    stepVehiclePhysics(
+      eState,
+      { throttle: true, brake: false, left: false, right: false, nitro: false },
+      ev,
+      12,
+      [],
+      0.02,
+    );
+  }
+  assert.equal(eState.gear, 1, 'expected EV to stay in single-speed drive');
+  assert.ok(eState.rpmRatio > 0.5, 'expected EV RPM ratio to climb with speed');
+});
+
+test('road surface detection and drift slip respond to lane edge and Old Sanaa stone', () => {
+  assert.equal(resolveRoadSurface(300, 0, 11), 'asphalt');
+  assert.equal(resolveRoadSurface(300, 9.2, 11), 'shoulder');
+  assert.equal(resolveRoadSurface(2050, 0, 11), 'heritage_stone');
+
+  const coupe = VEHICLES.find((v) => v.id === 'shibam-gt')!;
+  const state = createInitialVehicleState();
+  state.forwardSpeed = 48;
+  for (let i = 0; i < 20; i++) {
+    stepVehiclePhysics(
+      state,
+      { throttle: true, brake: false, left: false, right: true, nitro: false },
+      coupe,
+      15,
+      [],
+      0.02,
+    );
+  }
+  assert.ok(state.driftIntensity > 0.25, 'expected lateral slip / drift intensity during fast turn');
+  assert.ok(Math.abs(state.driftAngle) > 0.03, 'expected visible yaw slip angle during drift');
 });
 

@@ -89,10 +89,17 @@ export function buildCityWorld(
   const curve = new THREE.CatmullRomCurve3(splinePts, false, 'catmullrom', 0.35);
   const curveLength = curve.getLength();
 
-  // Helper to interpolate width multiplier at any meter
-  const controlMeters = city.controlPoints.map((p) => Math.abs(p.z));
+  // Helper to interpolate width multiplier using cumulative path distance (better aligned with curveLength)
+  const controlMeters: number[] = [0];
+  for (let i = 1; i < city.controlPoints.length; i++) {
+    const a = city.controlPoints[i - 1];
+    const b = city.controlPoints[i];
+    const segLen = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    controlMeters.push(controlMeters[i - 1] + segLen);
+  }
+  const maxCtrlMeter = controlMeters[controlMeters.length - 1] || city.totalMeters;
   const roadWidthAt = (meter: number): number => {
-    const clamped = Math.max(0, Math.min(city.totalMeters, meter));
+    const clamped = Math.max(0, Math.min(maxCtrlMeter, meter));
     let mult = 1;
     for (let i = 0; i < controlMeters.length - 1; i++) {
       const m0 = controlMeters[i];
@@ -529,11 +536,16 @@ export function buildCityWorld(
       emissiveIntensity: 0.38,
     }),
   );
+  const storefrontTex = signGen.createGroundStorefrontTexture();
   const basaltMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#3f3834',
-      roughness: 0.84,
-      metalness: 0.08,
+      color: '#ffffff',
+      map: storefrontTex,
+      emissive: '#f59e0b',
+      emissiveMap: storefrontTex,
+      emissiveIntensity: 0.24,
+      roughness: 0.78,
+      metalness: 0.14,
     }),
   );
   const uplightGlowMat = trackMat(
@@ -647,7 +659,39 @@ export function buildCityWorld(
   uplightIM.computeBoundingSphere();
   root.add(podiumIM, crownIM, parapetIM, uplightIM);
 
-  // Sleek futuristic glass-and-gold elevated skybridges spanning select Neo-Heritage pairs
+  // Roadside glowing safety bollards & sidewalk curbing rhythm (instanced)
+  const bollardGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.18, 1.05, 6));
+  const bollardTipGeo = trackGeo(new THREE.CylinderGeometry(0.15, 0.15, 0.16, 6));
+  const bollardSpacing = 22;
+  const bollardPairs = Math.floor((city.totalMeters - 60) / bollardSpacing);
+  const bollardsIM = new THREE.InstancedMesh(bollardGeo, darkMetalMat, bollardPairs * 2);
+  const bollardTipsIM = new THREE.InstancedMesh(bollardTipGeo, railGlowCyan, bollardPairs * 2);
+  let bi = 0;
+  for (let i = 0; i < bollardPairs; i++) {
+    const meter = 30 + i * bollardSpacing;
+    const t = Math.min(0.999, meter / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const off = roadWidthAt(meter) * 0.5 + 1.35;
+    for (const side of [-1, 1]) {
+      _dummy.position.set(_pt.x + _right.x * off * side, _pt.y + 0.55, _pt.z + _right.z * off * side);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      bollardsIM.setMatrixAt(bi, _dummy.matrix);
+
+      _dummy.position.y += 0.54;
+      _dummy.updateMatrix();
+      bollardTipsIM.setMatrixAt(bi, _dummy.matrix);
+      bi++;
+    }
+  }
+  bollardsIM.computeBoundingSphere();
+  bollardTipsIM.computeBoundingSphere();
+  root.add(bollardsIM, bollardTipsIM);
+
+  // Sleek futuristic glass-and-gold elevated skybridges anchored by structural support piers
   const skybridgeGlassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: '#bae6fd',
@@ -666,10 +710,12 @@ export function buildCityWorld(
     curve.getPointAt(t, _pt);
     curve.getTangentAt(t, _tan);
     _right.crossVectors(_tan, _up).normalize();
-    const span = roadWidthAt(bm) + 34;
+    const roadHalf = roadWidthAt(bm) * 0.5;
+    const span = roadHalf * 2 + 20;
+    const bridgeHeight = 18.5 + (bm % 3) * 2.2;
 
     const bg = new THREE.Group();
-    bg.position.set(_pt.x, _pt.y + 18.5 + (bm % 3) * 2.2, _pt.z);
+    bg.position.set(_pt.x, _pt.y + bridgeHeight, _pt.z);
     bg.lookAt(_pt.x - _tan.x * 10, bg.position.y, _pt.z - _tan.z * 10);
 
     const tube = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(span, 2.8, 3.6)), skybridgeGlassMat);
@@ -680,6 +726,19 @@ export function buildCityWorld(
     const glowStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(span, 0.22, 3.9)), railGlowCyan);
     glowStrip.position.y = -1.88;
     bg.add(tube, topRail, botRail, glowStrip);
+
+    // Structural piers grounding both ends of the skybridge cleanly into the sidewalk
+    const pierGeo = trackGeo(new THREE.BoxGeometry(2.1, bridgeHeight + 1.4, 3.8));
+    const pierBandGeo = trackGeo(new THREE.BoxGeometry(2.35, 0.45, 4.05));
+    for (const side of [-1, 1]) {
+      const pierX = side * (span * 0.5 - 1.1);
+      const pier = new THREE.Mesh(pierGeo, darkMetalMat);
+      pier.position.set(pierX, -bridgeHeight * 0.5 - 0.7, 0);
+      const band = new THREE.Mesh(pierBandGeo, stoneGoldMat);
+      band.position.set(pierX, -bridgeHeight + 3.2, 0);
+      bg.add(pier, band);
+    }
+
     root.add(bg);
   });
 
@@ -778,7 +837,15 @@ export function buildCityWorld(
     post.position.y = 3.1;
     g.add(post);
 
-    const board = new THREE.Mesh(signBoardGeo, signMats[sIdx % signMats.length]);
+    const boardMat = signMats[sIdx % signMats.length];
+    const board = new THREE.Mesh(signBoardGeo, [
+      darkMetalMat,
+      darkMetalMat,
+      darkMetalMat,
+      darkMetalMat,
+      boardMat,
+      darkMetalMat,
+    ]);
     board.position.y = 6.2;
     g.add(board);
 
@@ -865,7 +932,14 @@ export function buildCityWorld(
         map: tex,
       }),
     );
-    const banner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w - 2.5, 4.1, 0.4)), bannerMat);
+    const banner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w - 2.5, 4.1, 0.4)), [
+      darkMetalMat,
+      darkMetalMat,
+      darkMetalMat,
+      darkMetalMat,
+      bannerMat,
+      darkMetalMat,
+    ]);
     banner.position.set(0, heritageStyle ? 15.8 : 13.8, heritageStyle ? 2.25 : 1.35);
     g.add(banner);
 
@@ -1031,21 +1105,21 @@ export function buildCityWorld(
         }),
       );
       const finPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(roadWidthAt(lm.meter) - 1, 6)), finMat);
+      finPlane.rotation.order = 'YXZ';
+      finPlane.rotation.y = Math.atan2(_tan.x, _tan.z);
       finPlane.rotation.x = -Math.PI / 2;
       finPlane.position.set(_pt.x, _pt.y + 0.06, _pt.z);
       root.add(finPlane);
 
-      // Celebratory Drone Light Show in twilight sky above Bab Al-Yemen
+      // Celebratory Drone Light Show in twilight sky above Bab Al-Yemen (4 shared materials)
       droneShowGroup.position.set(_pt.x, _pt.y + 34, _pt.z - 28);
       const droneGeo = trackGeo(new THREE.SphereGeometry(0.65, 8, 8));
       const droneCols = ['#fbbf24', '#38bdf8', '#34d399', '#fb7185'];
+      const droneMats = droneCols.map((hex) => trackMat(new THREE.MeshBasicMaterial({ color: hex })));
       for (let d = 0; d < 42; d++) {
         const ang = (d / 42) * Math.PI * 2;
         const ringR = d % 2 === 0 ? 18 : 11;
-        const dMat = trackMat(
-          new THREE.MeshBasicMaterial({ color: droneCols[d % droneCols.length] }),
-        );
-        const dot = new THREE.Mesh(droneGeo, dMat);
+        const dot = new THREE.Mesh(droneGeo, droneMats[d % droneMats.length]);
         dot.position.set(Math.cos(ang) * ringR, Math.sin(ang * 2) * 5.5 + (d % 3) * 2, Math.sin(ang) * 7);
         droneShowGroup.add(dot);
       }

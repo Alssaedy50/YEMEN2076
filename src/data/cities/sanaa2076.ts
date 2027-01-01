@@ -1,30 +1,125 @@
 import { CityConfig, ProvincePreview, VehicleSpec } from '../../types/game';
 
 /**
- * Default player vehicle: Futuristic 4x4 Electric/Hybrid Desert Cruiser
+ * Playable Yemen 2076 Vehicle Roster (studio-rendered WebP previews bundled offline).
+ * Drop optional .glb models into public/models/<id>.glb to auto-upgrade any vehicle mesh.
  */
-export const DEFAULT_VEHICLE: VehicleSpec = {
-  id: 'al-sanaani-e4',
-  name: {
-    ar: 'العولقي E-4X4',
-    en: 'Horizon E-4X4',
+export const VEHICLES: VehicleSpec[] = [
+  {
+    id: 'al-sanaani-e4',
+    bodyStyle: 'suv',
+    drivetrain: { ar: 'دفع رباعي هجين', en: 'AWD Hybrid' },
+    tagline: {
+      ar: 'طراد جبال وصحارى متوازن بثبات عالٍ على كل الأسطح',
+      en: 'Balanced desert & highland cruiser with sure-footed grip',
+    },
+    previewImage: './vehicles/horizon-e4x4.webp',
+    modelUrl: './models/al-sanaani-e4.glb',
+    name: {
+      ar: 'العولقي E-4X4',
+      en: 'Horizon E-4X4',
+    },
+    maxSpeedMs: 47, // ~169 km/h base cruising
+    nitroMaxSpeedMs: 69, // ~248 km/h with Nitro boost
+    accelerationMs2: 25,
+    nitroAccelerationMs2: 47,
+    brakingMs2: 36,
+    dragCoeff: 0.46,
+    steerRate: 6.8,
+    lateralMaxSpeed: 17.0,
+    gripCoeff: 0.94,
+    driftFactor: 0.32,
+    gearCount: 6,
+    maxRpm: 7200,
+    maxNitro: 100,
+    nitroDrainPerSec: 30,
+    nitroPassiveRegenPerSec: 3.0,
+    orbNitroGain: 28,
+    bodyColor: '#ede4d3', // Pearl sandstone ceramic
+    trimColor: '#1f2530', // Carbon slate
+    accentColor: '#f59e0b', // Yemeni amber gold
+    rimColor: '#c9a15a',
+    caliperColor: '#f59e0b',
   },
-  maxSpeedMs: 46, // ~166 km/h base cruising
-  nitroMaxSpeedMs: 68, // ~245 km/h with Nitro boost
-  accelerationMs2: 24,
-  nitroAccelerationMs2: 46,
-  brakingMs2: 34,
-  dragCoeff: 0.48,
-  steerRate: 6.5,
-  lateralMaxSpeed: 16.5,
-  maxNitro: 100,
-  nitroDrainPerSec: 32,
-  nitroPassiveRegenPerSec: 2.8,
-  orbNitroGain: 28,
-  bodyColor: '#ede4d3', // Pearl sandstone ceramic
-  trimColor: '#1f2530', // Carbon slate
-  accentColor: '#f59e0b', // Yemeni amber gold
-};
+  {
+    id: 'shibam-gt',
+    bodyStyle: 'coupe',
+    drivetrain: { ar: 'دفع خلفي GT', en: 'RWD Aero GT' },
+    tagline: {
+      ar: 'كوبيه هوائية بأعلى سرعة قصوى وانسيابية انجراف ممتعة',
+      en: 'Low-slung aero coupe built for top speed and controlled drifts',
+    },
+    previewImage: './vehicles/shibam-gt.webp',
+    modelUrl: './models/shibam-gt.glb',
+    name: {
+      ar: 'شبام GT-2076',
+      en: 'Shibam GT-2076',
+    },
+    maxSpeedMs: 53.5, // ~193 km/h base
+    nitroMaxSpeedMs: 76, // ~274 km/h nitro
+    accelerationMs2: 28,
+    nitroAccelerationMs2: 52,
+    brakingMs2: 39,
+    dragCoeff: 0.42,
+    steerRate: 7.4,
+    lateralMaxSpeed: 19.0,
+    gripCoeff: 0.88,
+    driftFactor: 0.56,
+    gearCount: 7,
+    maxRpm: 8600,
+    maxNitro: 100,
+    nitroDrainPerSec: 32,
+    nitroPassiveRegenPerSec: 2.6,
+    orbNitroGain: 28,
+    bodyColor: '#1d4487', // Royal cobalt metallic
+    trimColor: '#141a26', // Satin obsidian
+    accentColor: '#d9b571', // Champagne gold
+    rimColor: '#363d4d',
+    caliperColor: '#fbbf24',
+  },
+  {
+    id: 'socotra-ev',
+    bodyStyle: 'hyper_suv',
+    drivetrain: { ar: 'كهربائي فائق AWD', en: 'Tri-Motor EV AWD' },
+    tagline: {
+      ar: 'تسارع فوري ونظام نيترو كهربائي عالي الكفاءة للمناورة السريعة',
+      en: 'Instant electric torque with high-efficiency hyper-boost',
+    },
+    previewImage: './vehicles/socotra-ev.webp',
+    modelUrl: './models/socotra-ev.glb',
+    name: {
+      ar: 'سقطرى EV-X',
+      en: 'Socotra EV-X',
+    },
+    maxSpeedMs: 50, // ~180 km/h base
+    nitroMaxSpeedMs: 73, // ~263 km/h nitro
+    accelerationMs2: 33,
+    nitroAccelerationMs2: 56,
+    brakingMs2: 41,
+    dragCoeff: 0.44,
+    steerRate: 7.6,
+    lateralMaxSpeed: 18.5,
+    gripCoeff: 1.0,
+    driftFactor: 0.24,
+    gearCount: 1, // Single-speed direct EV drive (simulated seamlessly)
+    maxRpm: 14000,
+    maxNitro: 110,
+    nitroDrainPerSec: 26,
+    nitroPassiveRegenPerSec: 4.0,
+    orbNitroGain: 32,
+    bodyColor: '#0e5c4a', // Emerald jade metallic
+    trimColor: '#11161d', // Carbon black
+    accentColor: '#22d3ee', // Turquoise cyan
+    rimColor: '#222b36',
+    caliperColor: '#22d3ee',
+  },
+];
+
+export const DEFAULT_VEHICLE: VehicleSpec = VEHICLES[0];
+
+export function getVehicleById(id: string): VehicleSpec {
+  return VEHICLES.find((v) => v.id === id) ?? DEFAULT_VEHICLE;
+}
 
 /**
  * Level 1: Sanaa 2076 — South-to-Central Corridor (~2200m scaled ~1:10)

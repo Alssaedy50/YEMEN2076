@@ -256,25 +256,43 @@ export const HUD: React.FC<HUDProps> = ({
             <div className="flex-1" />
           )}
 
-          {/* Top-Right Speedometer */}
+          {/* Top-Right Speedometer with Sim-Cade Gear & RPM bar */}
           <div
-            className="rounded-xl px-2.5 py-1.5 min-w-[82px] sm:min-w-[104px] text-center"
+            className="rounded-xl px-2.5 py-1.5 min-w-[100px] sm:min-w-[122px] text-center"
             style={{
-              backgroundColor: 'rgba(14, 16, 22, 0.72)',
+              backgroundColor: 'rgba(14, 16, 22, 0.74)',
               border: '1px solid rgba(245, 158, 11, 0.35)',
             }}
           >
-            <div
-              data-testid="hud-speed"
-              className={`font-numeral text-xl sm:text-2xl font-black leading-none ${
-                snapshot.nitroActive ? 'text-cyan-300' : 'text-[#fff9ee]'
-              }`}
-            >
-              {snapshot.speedKmh}
+            <div className="flex items-baseline justify-center gap-1.5">
+              <div
+                data-testid="hud-speed"
+                className={`font-numeral text-xl sm:text-2xl font-black leading-none ${
+                  snapshot.nitroActive ? 'text-cyan-300' : 'text-[#fff9ee]'
+                }`}
+              >
+                {snapshot.speedKmh}
+              </div>
+              <span
+                className="font-numeral rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-extrabold text-amber-300 leading-none"
+              >
+                {snapshot.gear <= 1 && snapshot.rpmRatio > 0.14 ? `G${snapshot.gear}` : snapshot.gear <= 1 ? 'N' : `G${snapshot.gear}`}
+              </span>
             </div>
-            <div className="mt-0.5 flex items-center justify-center gap-1.5 text-[10px] font-semibold text-[#c9bfa9] leading-none">
+            <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/12">
+              <div
+                className={`h-full rounded-full transition-all duration-75 ${
+                  snapshot.rpmRatio > 0.85 ? 'bg-rose-400' : snapshot.nitroActive ? 'bg-cyan-300' : 'bg-amber-400'
+                }`}
+                style={{ width: `${Math.min(100, Math.max(6, snapshot.rpmRatio * 100))}%` }}
+              />
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-1.5 text-[9px] font-semibold text-[#c9bfa9] leading-none">
               <span>{t.speedUnit}</span>
-              <span className="font-numeral text-amber-300">{snapshot.orbsCollected}⚡</span>
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300">
+                <Zap className="h-2.5 w-2.5 shrink-0" />
+                <span className="font-numeral">{snapshot.orbsCollected}</span>
+              </span>
             </div>
           </div>
         </div>
@@ -283,12 +301,27 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Clear unobstructed center viewport for 3D highway & car */}
       <div className="flex-1" />
 
-      {/* Airborne Jump Indicator */}
-      {snapshot.isAirborne && (
-        <div className="mx-auto mb-2 rounded-lg bg-cyan-500/85 px-4 py-1 text-xs font-extrabold text-[#0e1016]">
-          {t.airborne}
-        </div>
-      )}
+      {/* Dynamic driving cues: Near Miss, Airborne Jump, Surface */}
+      <div className="flex flex-col items-center gap-1.5 mb-2">
+        {snapshot.nearMissFlash > 0.08 && (
+          <div
+            className="rounded-full bg-sky-500/90 px-4 py-1 text-xs font-extrabold text-[#0e1016] shadow-lg"
+            style={{ opacity: Math.min(1, snapshot.nearMissFlash * 1.4) }}
+          >
+            {t.nearMiss}
+          </div>
+        )}
+        {snapshot.isAirborne && (
+          <div className="rounded-lg bg-cyan-500/85 px-4 py-1 text-xs font-extrabold text-[#0e1016]">
+            {t.airborne}
+          </div>
+        )}
+        {snapshot.surfaceType !== 'asphalt' && snapshot.speedKmh > 25 && !snapshot.isAirborne && (
+          <div className="rounded-full bg-black/60 border border-amber-400/35 px-3 py-0.5 text-[10px] font-semibold text-amber-200">
+            {snapshot.surfaceType === 'shoulder' ? t.surfaceShoulder : t.surfaceHeritage}
+          </div>
+        )}
+      </div>
 
       {/* ERGONOMIC BOTTOM CONTROLS (Always fixed LTR positions: Steering Bottom-Left, Pedals Bottom-Right) */}
       <div

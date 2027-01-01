@@ -3,6 +3,17 @@ import * as THREE from 'three';
 const ARABIC_FONT = '"Segoe UI Arabic", "Noto Sans Arabic", "Geeza Pro", "Tahoma", "Arial", sans-serif';
 const LATIN_FONT = '"Bahnschrift", "DIN Alternate", "Segoe UI", "Arial", sans-serif';
 
+function seededRand(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /**
  * Generates crisp bilingual (Arabic RTL + English LTR) HTML5 Canvas textures
  * for highway arches, billboards, shop signs, and PBR road/building maps.
@@ -170,10 +181,11 @@ export class CanvasSignGenerator {
     ctx.fillRect(0, 0, 512, 512);
 
     // Fine asphalt micro-grain
+    const rand = seededRand(207611);
     for (let i = 0; i < 6500; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
-      const v = 22 + Math.floor(Math.random() * 32);
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const v = 22 + Math.floor(rand() * 32);
       ctx.fillStyle = `rgb(${v},${v + 2},${v + 7})`;
       ctx.fillRect(x, y, 2, 2);
     }
@@ -248,10 +260,11 @@ export class CanvasSignGenerator {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 256, 256);
 
+    const rRand = seededRand(207622);
     for (let i = 0; i < 3600; i++) {
-      const g = 90 + Math.floor(Math.random() * 90);
+      const g = 90 + Math.floor(rRand() * 90);
       ctx.fillStyle = `rgba(${g},${g},${g},0.35)`;
-      ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+      ctx.fillRect(rRand() * 256, rRand() * 256, 2, 2);
     }
     const tex = this.register(canvas, 1, 90, false);
     tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -269,10 +282,11 @@ export class CanvasSignGenerator {
     const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, 256, 256);
+    const bRand = seededRand(207633);
     for (let i = 0; i < 6000; i++) {
-      const g = 90 + Math.floor(Math.random() * 80);
+      const g = 90 + Math.floor(bRand() * 80);
       ctx.fillStyle = `rgb(${g},${g},${g})`;
-      ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+      ctx.fillRect(bRand() * 256, bRand() * 256, 2, 2);
     }
     return this.register(canvas, 1, 90, false);
   }
@@ -423,6 +437,80 @@ export class CanvasSignGenerator {
       ctx.fillStyle = upGrad;
       ctx.fillRect(0, 385, 256, 127);
     }
+
+    return this.register(canvas, 1, 1, true);
+  }
+
+  /**
+   * Street-level Sanaani storefront podium texture (basalt stone arches, warm glowing shopfronts,
+   * dark timber doors, and subtle cyan smart-city accents) to replace flat untextured tower bases.
+   */
+  public createGroundStorefrontTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 192;
+    const ctx = canvas.getContext('2d')!;
+
+    // Dark volcanic basalt stone masonry base
+    ctx.fillStyle = '#3b332f';
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = 'rgba(18, 13, 10, 0.45)';
+    ctx.lineWidth = 2;
+    for (let y = 24; y < 192; y += 24) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(512, y);
+      ctx.stroke();
+      const off = ((y / 24) % 2) * 24;
+      for (let x = off; x < 512; x += 48) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + 24);
+        ctx.stroke();
+      }
+    }
+
+    // White gypsum Al-Qadad top belt trim
+    ctx.fillStyle = '#ece2d0';
+    ctx.fillRect(0, 0, 512, 10);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.55)';
+    ctx.fillRect(0, 10, 512, 4);
+
+    // Three arched street-level shopfronts with warm interior glow
+    const bays = [86, 256, 426];
+    const awnings = ['#f59e0b', '#06b6d4', '#d97706'];
+    bays.forEach((cx, i) => {
+      // Recessed stone arch frame
+      ctx.fillStyle = '#efe5d4';
+      ctx.beginPath();
+      ctx.arc(cx, 88, 52, Math.PI, 0, false);
+      ctx.lineTo(cx + 52, 192);
+      ctx.lineTo(cx - 52, 192);
+      ctx.closePath();
+      ctx.fill();
+
+      // Warm lit interior glass / doorway
+      const glow = ctx.createLinearGradient(cx, 50, cx, 192);
+      glow.addColorStop(0, '#ffd480');
+      glow.addColorStop(0.55, '#a8672e');
+      glow.addColorStop(1, '#261812');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(cx, 92, 44, Math.PI, 0, false);
+      ctx.lineTo(cx + 44, 192);
+      ctx.lineTo(cx - 44, 192);
+      ctx.closePath();
+      ctx.fill();
+
+      // Mullions & door divider
+      ctx.fillStyle = '#241b17';
+      ctx.fillRect(cx - 2, 92, 4, 100);
+      ctx.fillRect(cx - 44, 118, 88, 4);
+
+      // Subtle glowing storefront awning strip
+      ctx.fillStyle = awnings[i % awnings.length];
+      ctx.fillRect(cx - 56, 86, 112, 7);
+    });
 
     return this.register(canvas, 1, 1, true);
   }

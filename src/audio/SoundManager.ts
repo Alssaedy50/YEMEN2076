@@ -19,6 +19,11 @@ export class SoundManager {
   private nitroFilter: BiquadFilterNode | null = null;
   private nitroGain: GainNode | null = null;
 
+  // Tire screech / drift noise
+  private screechSource: AudioBufferSourceNode | null = null;
+  private screechFilter: BiquadFilterNode | null = null;
+  private screechGain: GainNode | null = null;
+
   // Ambient music sequencer timer
   private musicInterval: number | null = null;
   private musicStep = 0;
@@ -61,6 +66,7 @@ export class SoundManager {
 
       this.setupEngineVoices();
       this.setupNitroVoice();
+      this.setupScreechVoice();
       this.startAmbientSynth();
 
       if (this.ctx.state === 'suspended') {
@@ -203,6 +209,32 @@ export class SoundManager {
     }
   }
 
+  private setupScreechVoice(): void {
+    if (!this.ctx || !this.sfxGain) return;
+    const bufferSize = this.ctx.sampleRate * 2;
+    const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.screechSource = this.ctx.createBufferSource();
+    this.screechSource.buffer = noiseBuffer;
+    this.screechSource.loop = true;
+
+    this.screechFilter = this.ctx.createBiquadFilter();
+    this.screechFilter.type = 'bandpass';
+    this.screechFilter.frequency.value = 1480;
+    this.screechFilter.Q.value = 5.5;
+
+    this.screechGain = this.ctx.createGain();
+    this.screechGain.gain.value = 0;
+
+    this.screechSource.connect(this.screechFilter);
+    this.screechFilter.connect(this.screechGain);
+    this.screechGain.connect(this.sfxGain);
+    this.screechSource.start();
+  }
+
   public setEngineRunning(active: boolean): void {
     this.running = active;
     if (!this.ctx || !this.engineGain || !this.nitroGain) return;
@@ -210,26 +242,79 @@ export class SoundManager {
       const now = this.ctx.currentTime;
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       this.nitroGain.gain.setTargetAtTime(0, now, 0.06);
+      this.screechGain?.gain.setTargetAtTime(0, now, 0.06);
     }
   }
 
-  public updateTelemetry(speedKmh: number, nitroActive: boolean): void {
+  public updateTelemetry(
+    speedKmh: number,
+    nitroActive: boolean,
+    rpmRatio = 0.5,
+    driftIntensity = 0,
+    isEv = false,
+  ): void {
     if (!this.ctx || !this.running || this.sfxMuted || this.ctx.state !== 'running') return;
     if (!this.engineOsc1 || !this.engineOsc2 || !this.engineFilter || !this.engineGain) return;
 
     const now = this.ctx.currentTime;
     const ratio = Math.min(1, Math.max(0, speedKmh / 240));
-    const baseFreq = 52 + ratio * 125 + (nitroActive ? 32 : 0);
+    const rpm = Math.min(1, Math.max(0.1, rpmRatio));
+    const baseFreq = isEv
+      ? 145 + ratio * 380 + (nitroActive ? 90 : 0)
+      : 54 + rpm * 128 + ratio * 22 + (nitroActive ? 28 : 0);
 
-    this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.05);
-    this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.98, now, 0.05);
-    this.engineFilter.frequency.setTargetAtTime(220 + ratio * 920 + (nitroActive ? 600 : 0), now, 0.06);
-    this.engineGain.gain.setTargetAtTime(0.05 + ratio * 0.14, now, 0.08);
+    this.engineOsc1.type = isEv ? 'sine' : 'sawtooth';
+    this.engineOsc2.type = 'triangle';
+    this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.045);
+    this.engineOsc2.frequency.setTargetAtTime(baseFreq * (isEv ? 2.02 : 1.98), now, 0.045);
+    this.engineFilter.frequency.setTargetAtTime(
+      isEv ? 900 + ratio * 1600 : 220 + rpm * 980 + (nitroActive ? 600 : 0),
+      now,
+      0.06,
+    );
+    this.engineGain.gain.setTargetAtTime(
+      (isEv ? 0.03 + ratio * 0.08 : 0.05 + ratio * 0.13) + (nitroActive ? 0.03 : 0),
+      now,
+      0.08,
+    );
 
     if (this.nitroGain && this.nitroFilter) {
       this.nitroGain.gain.setTargetAtTime(nitroActive ? 0.22 : 0, now, 0.05);
       this.nitroFilter.frequency.setTargetAtTime(nitroActive ? 1100 + ratio * 750 : 600, now, 0.08);
     }
+
+    if (this.screechGain && this.screechFilter) {
+      const screechAmt = driftIntensity > 0.28 ? Math.min(0.11, (driftIntensity - 0.28) * 0.18) : 0;
+      this.screechGain.gain.setTargetAtTime(screechAmt, now, 0.05);
+      this.screechFilter.frequency.setTargetAtTime(1250 + driftIntensity * 650, now, 0.05);
+    }
+  }
+
+  public playShiftPop(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || this.ctx.state !== 'running') return;
+    this.playNoiseBurst(0.055, 420, 1.1, 0.12);
+  }
+
+  public playNearMiss(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(1180, now + 0.16);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.24);
+    this.playNoiseBurst(0.12, 1600, 1.8, 0.12);
   }
 
   public playOrbPickup(): void {
@@ -247,6 +332,10 @@ export class SoundManager {
       gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.045 + 0.22);
       osc.connect(gain);
       gain.connect(this.sfxGain);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(now + idx * 0.045);
       osc.stop(now + idx * 0.045 + 0.24);
     });
@@ -255,23 +344,109 @@ export class SoundManager {
   public playCollision(): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    // Heavy low impact body
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(38, now + 0.22);
-    gain.gain.setValueAtTime(0.42, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.24);
+    gain.gain.setValueAtTime(0.46, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
     osc.connect(gain);
     gain.connect(this.sfxGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
-    osc.stop(now + 0.26);
+    osc.stop(now + 0.29);
+
+    // Short filtered noise crunch layer
+    this.playNoiseBurst(0.14, 720, 1.2, 0.24);
+  }
+
+  public playGuardrailScrape(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || this.ctx.state !== 'running') return;
+    this.playNoiseBurst(0.18, 1850, 2.8, 0.16);
+  }
+
+  public playJumpWhoosh(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.22);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.3);
+    this.playNoiseBurst(0.24, 1100, 1.5, 0.1);
+  }
+
+  public playLandingThud(): void {
+    if (!this.ctx || !this.sfxGain || this.sfxMuted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.16);
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  private playNoiseBurst(duration: number, freq: number, q: number, volume: number): void {
+    if (!this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = freq;
+    filter.Q.value = q;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+    src.start(now);
+    src.stop(now + duration + 0.02);
   }
 
   public playLandmarkChime(): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    const chord = [293.66, 369.99, 440, 587.33]; // D major radiant chord
+    // Hijaz-inspired radiant chime (D, F#, A, D)
+    const chord = [293.66, 369.99, 440, 587.33];
     chord.forEach((f, idx) => {
       if (!this.ctx || !this.sfxGain) return;
       const osc = this.ctx.createOscillator();
@@ -284,6 +459,10 @@ export class SoundManager {
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.72);
       osc.connect(gain);
       gain.connect(this.sfxGain);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(start);
       osc.stop(start + 0.76);
     });
@@ -292,19 +471,23 @@ export class SoundManager {
   public playFinishFanfare(): void {
     if (!this.ctx || !this.sfxGain || this.sfxMuted || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    const melody = [293.66, 369.99, 440, 587.33, 739.99];
+    const melody = [293.66, 311.13, 369.99, 440, 587.33, 739.99];
     melody.forEach((f, idx) => {
       if (!this.ctx || !this.sfxGain) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'triangle';
-      const t = now + idx * 0.095;
+      const t = now + idx * 0.09;
       osc.frequency.setValueAtTime(f, t);
       gain.gain.setValueAtTime(0.001, t);
       gain.gain.linearRampToValueAtTime(0.22, t + 0.03);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
       osc.connect(gain);
       gain.connect(this.sfxGain);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(t);
       osc.stop(t + 1.0);
     });
@@ -322,6 +505,10 @@ export class SoundManager {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
     osc.connect(gain);
     gain.connect(this.sfxGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.08);
   }
@@ -335,6 +522,7 @@ export class SoundManager {
       this.engineOsc1?.stop();
       this.engineOsc2?.stop();
       this.nitroSource?.stop();
+      this.screechSource?.stop();
       void this.ctx?.close();
     } catch {
       // Ignore already stopped oscillators
