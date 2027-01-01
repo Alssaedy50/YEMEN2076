@@ -107,14 +107,14 @@ export const GpsMiniMap: React.FC<GpsMiniMapProps> = ({
       dir={language === 'ar' ? 'rtl' : 'ltr'}
     >
       <div
-        className="relative overflow-hidden rounded-xl p-1.5"
+        className="relative max-h-[32dvh] overflow-hidden rounded-xl p-1.5 [@media(max-height:500px)]:p-1"
         style={{
           backgroundColor: 'rgba(10, 14, 22, 0.78)',
           border: '1px solid rgba(6, 182, 212, 0.38)',
           boxShadow: '0 4px 18px rgba(0, 0, 0, 0.35)',
         }}
       >
-        <div className="flex items-center justify-between px-1 pb-0.5 text-[8px] font-bold tracking-wide text-cyan-300/90">
+        <div className="flex items-center justify-between px-1 pb-0.5 text-[8px] font-bold tracking-wide text-cyan-300/90 leading-none">
           <span className="flex items-center gap-0.5">
             <Navigation className="h-2.5 w-2.5 shrink-0" />
             <span>GPS</span>
@@ -126,7 +126,7 @@ export const GpsMiniMap: React.FC<GpsMiniMapProps> = ({
           width={mapGeometry.svgW}
           height={mapGeometry.svgH}
           viewBox={`0 0 ${mapGeometry.svgW} ${mapGeometry.svgH}`}
-          className="block h-[96px] w-[76px] sm:h-[124px] sm:w-[98px]"
+          className="block h-[84px] w-[66px] sm:h-[112px] sm:w-[88px] [@media(max-height:500px)]:h-[62px] [@media(max-height:500px)]:w-[49px]"
         >
           {/* Subtle tactical grid */}
           <line x1="0" y1="32" x2="100" y2="32" stroke="rgba(148,163,184,0.12)" strokeWidth="0.6" />
@@ -188,7 +188,7 @@ export const GpsMiniMap: React.FC<GpsMiniMapProps> = ({
         </svg>
 
         {/* Live Street / District Label */}
-        <div className="mt-0.5 max-w-[82px] sm:max-w-[104px] truncate text-center text-[9px] font-extrabold text-[#fff9ee] leading-tight">
+        <div className="mt-0.5 max-w-[70px] sm:max-w-[92px] [@media(max-height:500px)]:max-w-[60px] truncate text-center text-[8px] sm:text-[9px] font-extrabold text-[#fff9ee] leading-tight">
           {currentRoadName[language]}
         </div>
       </div>

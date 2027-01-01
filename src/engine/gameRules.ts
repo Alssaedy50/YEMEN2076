@@ -79,6 +79,10 @@ export function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
+export function clampNitro(value: number, maxNitro = 100): number {
+  return clamp(value, 0, Math.min(100, maxNitro));
+}
+
 export function damp(current: number, target: number, lambda: number, dt: number): number {
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
 }
@@ -146,9 +150,9 @@ export function stepVehiclePhysics(
   const wantsNitro = input.nitro && state.nitro > 1 && !input.brake;
   state.nitroActive = wantsNitro && (input.throttle || state.forwardSpeed > 6);
   if (state.nitroActive) {
-    state.nitro = Math.max(0, state.nitro - spec.nitroDrainPerSec * dt);
+    state.nitro = clampNitro(state.nitro - spec.nitroDrainPerSec * dt, spec.maxNitro);
   } else {
-    state.nitro = Math.min(spec.maxNitro, state.nitro + spec.nitroPassiveRegenPerSec * dt);
+    state.nitro = clampNitro(state.nitro + spec.nitroPassiveRegenPerSec * dt, spec.maxNitro);
   }
 
   // Longitudinal acceleration with gear-band torque curve & brief shift cut

@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import {
   buildRunSummary,
   calculateRunRank,
+  clampNitro,
   createInitialVehicleState,
   detectLandmarks,
   formatRaceTime,
   getLightingProgress,
+  resolveRoadSurface,
   speedMsToKmh,
   stepVehiclePhysics,
 } from './gameRules';
 import { DEFAULT_VEHICLE, SANAA_2076, VEHICLES } from '../data/cities/sanaa2076';
-import { resolveRoadSurface } from './gameRules';
 
 test('vehicle accelerates forward and advances distance along Sanaa corridor', () => {
   const state = createInitialVehicleState();
@@ -85,7 +86,7 @@ test('Al-Misbahi jump ramp launches vehicle airborne cleanly', () => {
   assert.ok(state.verticalVelocity > 0);
 });
 
-test('all 5 Sanaa 2076 landmarks are detected in sequence', () => {
+test('all 6 Sanaa 2076 landmarks are detected in sequence', () => {
   const triggered = new Set<string>();
   const order: string[] = [];
   for (let m = 0; m <= SANAA_2076.totalMeters; m += 25) {
@@ -99,6 +100,7 @@ test('all 5 Sanaa 2076 landmarks are detected in sequence', () => {
     'hizyaz-gate',
     'dar-salm',
     'al-sabeen',
+    'hadda-boulevard',
     'al-misbahi',
     'bab-al-yemen',
   ]);
@@ -225,3 +227,23 @@ test('road surface detection and drift slip respond to lane edge and Old Sanaa s
   assert.ok(Math.abs(state.driftAngle) > 0.03, 'expected visible yaw slip angle during drift');
 });
 
+test('nitro never exceeds 100% for any vehicle including EV passive regen', () => {
+  assert.equal(clampNitro(110), 100);
+  assert.equal(clampNitro(-5), 0);
+  for (const v of VEHICLES) {
+    assert.ok(v.maxNitro <= 100, `expected ${v.id} maxNitro <= 100, got ${v.maxNitro}`);
+    const state = createInitialVehicleState();
+    state.nitro = 99;
+    for (let i = 0; i < 60; i++) {
+      stepVehiclePhysics(
+        state,
+        { throttle: true, brake: false, left: false, right: false, nitro: false },
+        v,
+        12,
+        [],
+        0.05,
+      );
+    }
+    assert.ok(state.nitro <= 100, `expected ${v.id} nitro <= 100 after regen, got ${state.nitro}`);
+  }
+});

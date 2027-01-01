@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { JumpRampSpec, LocalizedText, RoadSurfaceType, VehicleSpec } from '../types/game';
-import { clamp, damp, InputState, StepResult } from './gameRules';
+import { clamp, clampNitro, damp, InputState, StepResult } from './gameRules';
 
 export interface RoadSegmentSample {
   roadId: string;
@@ -332,9 +332,9 @@ export function stepFreeDrivePhysics(
   const wantsNitro = input.nitro && state.nitro > 1 && !input.brake && state.speed >= -0.5;
   state.nitroActive = wantsNitro && (input.throttle || state.speed > 5);
   if (state.nitroActive) {
-    state.nitro = Math.max(0, state.nitro - spec.nitroDrainPerSec * dt);
+    state.nitro = clampNitro(state.nitro - spec.nitroDrainPerSec * dt, spec.maxNitro);
   } else {
-    state.nitro = Math.min(spec.maxNitro, state.nitro + spec.nitroPassiveRegenPerSec * dt);
+    state.nitro = clampNitro(state.nitro + spec.nitroPassiveRegenPerSec * dt, spec.maxNitro);
   }
 
   // Transmission & RPM

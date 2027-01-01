@@ -75,31 +75,31 @@ export async function tryLoadVehicleGlb(spec: VehicleSpec): Promise<LoadedGlbVeh
         const glassPbrMat = new THREE.MeshPhysicalMaterial({
           color: '#0c1b2e',
           metalness: 0.22,
-          roughness: 0.05,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.04,
+          roughness: 0.08,
+          clearcoat: 0.95,
+          clearcoatRoughness: 0.06,
           transparent: true,
-          opacity: 0.62,
-          envMapIntensity: 1.65,
+          opacity: 0.68,
+          envMapIntensity: 1.0,
         });
         const accentTrimMat = new THREE.MeshStandardMaterial({
           color: spec.accentColor,
-          metalness: 0.82,
-          roughness: 0.22,
-          envMapIntensity: 1.35,
+          metalness: 0.8,
+          roughness: 0.26,
+          envMapIntensity: 0.9,
         });
         const brakeGlowMat = new THREE.MeshStandardMaterial({
           color: '#991b1b',
-          emissive: '#ff1f1f',
-          emissiveIntensity: 1.25,
-          roughness: 0.15,
-          metalness: 0.3,
+          emissive: '#ef4444',
+          emissiveIntensity: 0.65,
+          roughness: 0.2,
+          metalness: 0.25,
         });
         const headGlowMat = new THREE.MeshStandardMaterial({
           color: '#f0f9ff',
           emissive: '#bae6fd',
-          emissiveIntensity: 2.4,
-          roughness: 0.1,
+          emissiveIntensity: 1.15,
+          roughness: 0.16,
         });
         mats.push(bodyPaintMat, glassPbrMat, accentTrimMat, brakeGlowMat, headGlowMat);
         brakeLightMats.push(brakeGlowMat);

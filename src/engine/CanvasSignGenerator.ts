@@ -248,22 +248,22 @@ export class CanvasSignGenerator {
     canvas.height = 256;
     const ctx = canvas.getContext('2d')!;
 
-    // Rough edges (brighter = rougher), sleek semi-glossy tire tracks (darker = shinier)
+    // Rough edges (brighter = rougher), subtly satin tire tracks (never mirror-glossy!)
     const grad = ctx.createLinearGradient(0, 0, 256, 0);
-    grad.addColorStop(0.0, '#d8d8d8');
-    grad.addColorStop(0.18, '#6e6e6e');
-    grad.addColorStop(0.32, '#9c9c9c');
-    grad.addColorStop(0.5, '#545454');
-    grad.addColorStop(0.68, '#9c9c9c');
-    grad.addColorStop(0.82, '#6e6e6e');
-    grad.addColorStop(1.0, '#d8d8d8');
+    grad.addColorStop(0.0, '#ededed');
+    grad.addColorStop(0.18, '#cfcfcf');
+    grad.addColorStop(0.32, '#dedede');
+    grad.addColorStop(0.5, '#c4c4c4');
+    grad.addColorStop(0.68, '#dedede');
+    grad.addColorStop(0.82, '#cfcfcf');
+    grad.addColorStop(1.0, '#ededed');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 256, 256);
 
     const rRand = seededRand(207622);
     for (let i = 0; i < 3600; i++) {
-      const g = 90 + Math.floor(rRand() * 90);
-      ctx.fillStyle = `rgba(${g},${g},${g},0.35)`;
+      const g = 185 + Math.floor(rRand() * 60);
+      ctx.fillStyle = `rgba(${g},${g},${g},0.3)`;
       ctx.fillRect(rRand() * 256, rRand() * 256, 2, 2);
     }
     const tex = this.register(canvas, 1, 90, false);
@@ -523,9 +523,10 @@ export class CanvasSignGenerator {
     canvas.width = 128;
     canvas.height = 128;
     const ctx = canvas.getContext('2d')!;
-    const grad = ctx.createRadialGradient(64, 64, 12, 64, 64, 62);
-    grad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
-    grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.35)');
+    const grad = ctx.createRadialGradient(64, 64, 16, 64, 64, 62);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0.94)');
+    grad.addColorStop(0.52, 'rgba(0, 0, 0, 0.62)');
+    grad.addColorStop(0.8, 'rgba(0, 0, 0, 0.22)');
     grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 128, 128);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CityConfig, LandmarkNode, LocalizedText } from '../types/game';
 import { CanvasSignGenerator } from './CanvasSignGenerator';
+import { LIGHTING_CONFIG } from './lightingConfig';
 
 export interface EnergyOrb {
   mesh: THREE.Group;
@@ -170,14 +171,17 @@ export function buildCityWorld(
   const roadRough = signGen.createRoadRoughnessTexture();
   const roadMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#d8e2ee',
+      color: LIGHTING_CONFIG.asphalt.color,
       map: asphaltAlbedo,
       normalMap: asphaltNormal,
-      normalScale: new THREE.Vector2(1.15, 1.15),
+      normalScale: new THREE.Vector2(
+        LIGHTING_CONFIG.asphalt.normalScale,
+        LIGHTING_CONFIG.asphalt.normalScale,
+      ),
       roughnessMap: roadRough,
-      roughness: 0.68,
-      metalness: 0.32,
-      envMapIntensity: 1.45,
+      roughness: LIGHTING_CONFIG.asphalt.roughness,
+      metalness: LIGHTING_CONFIG.asphalt.metalness,
+      envMapIntensity: LIGHTING_CONFIG.asphalt.envMapIntensity,
     }),
   );
 
@@ -185,34 +189,34 @@ export function buildCityWorld(
   const sidewalkNormal = loadPbrTex('./textures/sidewalk_2076_normal.webp', 1, 145, false);
   const curbMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#e5dfd5',
+      color: '#ded7cb',
       map: sidewalkAlbedo,
       normalMap: sidewalkNormal,
-      normalScale: new THREE.Vector2(1.1, 1.1),
+      normalScale: new THREE.Vector2(1.0, 1.0),
       emissive: '#38bdf8',
       emissiveMap: sidewalkAlbedo,
-      emissiveIntensity: 0.14,
-      roughness: 0.62,
-      metalness: 0.22,
-      envMapIntensity: 1.1,
+      emissiveIntensity: 0.08,
+      roughness: 0.82,
+      metalness: 0.08,
+      envMapIntensity: 0.4,
     }),
   );
   const railGlowGold = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#f59e0b',
       emissive: '#f59e0b',
-      emissiveIntensity: 1.4,
-      roughness: 0.25,
-      metalness: 0.7,
+      emissiveIntensity: 0.88,
+      roughness: 0.3,
+      metalness: 0.55,
     }),
   );
   const railGlowCyan = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#06b6d4',
       emissive: '#06b6d4',
-      emissiveIntensity: 1.5,
-      roughness: 0.25,
-      metalness: 0.7,
+      emissiveIntensity: 0.92,
+      roughness: 0.3,
+      metalness: 0.55,
     }),
   );
   const stoneGoldMat = trackMat(
@@ -268,14 +272,14 @@ export function buildCityWorld(
   const groundColFar = new THREE.Color('#4a382c');
   const groundColPark = new THREE.Color('#2d5a3b');
 
-  // Add smooth approach apron behind Meter 0 so the spawn chase camera never sees a road edge void
+  // Compact approach apron behind Meter 0 framed by the South Checkpoint Barrier at z = +26
   const prePts = [
-    new THREE.Vector3(city.controlPoints[0].x, city.controlPoints[0].y, city.controlPoints[0].z + 120),
-    new THREE.Vector3(city.controlPoints[0].x, city.controlPoints[0].y, city.controlPoints[0].z + 60),
+    new THREE.Vector3(city.controlPoints[0].x, city.controlPoints[0].y, city.controlPoints[0].z + 48),
+    new THREE.Vector3(city.controlPoints[0].x, city.controlPoints[0].y, city.controlPoints[0].z + 24),
   ];
   const fullPts = [...prePts, ...splinePts];
   const fullRoadCurve = new THREE.CatmullRomCurve3(fullPts, false, 'catmullrom', 0.35);
-  const preOffset = 120;
+  const preOffset = 48;
   const fullLength = fullRoadCurve.getLength();
 
   for (let i = 0; i <= segments; i++) {
@@ -548,9 +552,10 @@ export function buildCityWorld(
     }
   }
 
-  // 3. INSTANCED SMART STREETLIGHTS ALONG BOTH SIDES
+  // 3. INSTANCED SMART STREETLIGHTS ALONG BOTH SIDES (clear of start camera & Hizyaz Gate)
   const lightSpacing = 44;
-  const lightPairs = Math.floor(curveLength / lightSpacing);
+  const firstLightMeter = 68;
+  const lightPairs = Math.max(0, Math.floor((curveLength - firstLightMeter) / lightSpacing));
   const poleCount = lightPairs * 2;
   const poleGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.22, 8.6, 6));
   const armGeo = trackGeo(new THREE.BoxGeometry(2.6, 0.16, 0.24));
@@ -562,9 +567,9 @@ export function buildCityWorld(
     lampHeadGeo,
     trackMat(
       new THREE.MeshStandardMaterial({
-        color: '#fff8e1',
-        emissive: '#fbbf24',
-        emissiveIntensity: 2.0,
+        color: '#fff4d6',
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.15,
       }),
     ),
     poleCount,
@@ -572,7 +577,7 @@ export function buildCityWorld(
 
   let pi = 0;
   for (let i = 0; i < lightPairs; i++) {
-    const meter = i * lightSpacing + 22;
+    const meter = i * lightSpacing + firstLightMeter;
     const t = Math.min(0.999, meter / curveLength);
     curve.getPointAt(t, _pt);
     curve.getTangentAt(t, _tan);
@@ -613,64 +618,64 @@ export function buildCityWorld(
 
   const bldgMatStone = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#f7efe3',
+      color: '#f2e8da',
       map: facade2076Albedo,
       normalMap: facade2076Normal,
-      normalScale: new THREE.Vector2(1.15, 1.15),
-      roughness: 0.52,
-      metalness: 0.28,
-      envMapIntensity: 1.2,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      roughness: 0.72,
+      metalness: 0.14,
+      envMapIntensity: 0.45,
       emissive: '#ffb84d',
       emissiveMap: facadeStone,
-      emissiveIntensity: 0.34,
+      emissiveIntensity: 0.24,
     }),
   );
   const bldgMatTerra = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#e8b99c',
+      color: '#e0b193',
       map: facade2076Albedo,
       normalMap: facade2076Normal,
-      normalScale: new THREE.Vector2(1.2, 1.2),
-      roughness: 0.56,
-      metalness: 0.24,
-      envMapIntensity: 1.15,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughness: 0.74,
+      metalness: 0.12,
+      envMapIntensity: 0.42,
       emissive: '#ff944d',
       emissiveMap: facadeTerra,
-      emissiveIntensity: 0.36,
+      emissiveIntensity: 0.26,
     }),
   );
   const bldgMatNeo = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#dbeafe',
+      color: '#cedef4',
       map: facade2076Albedo,
       normalMap: facade2076Normal,
-      normalScale: new THREE.Vector2(1.25, 1.25),
-      roughness: 0.24,
-      metalness: 0.68,
-      envMapIntensity: 1.55,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughness: 0.34,
+      metalness: 0.56,
+      envMapIntensity: 0.78,
       emissive: '#38bdf8',
       emissiveMap: facade2076Albedo,
-      emissiveIntensity: 0.44,
+      emissiveIntensity: 0.3,
     }),
   );
   const storefrontTex = signGen.createGroundStorefrontTexture();
   const basaltMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#ffffff',
+      color: '#f5f0e8',
       map: storefrontTex,
       emissive: '#f59e0b',
       emissiveMap: storefrontTex,
-      emissiveIntensity: 0.24,
-      roughness: 0.78,
-      metalness: 0.14,
+      emissiveIntensity: 0.18,
+      roughness: 0.84,
+      metalness: 0.08,
     }),
   );
   const uplightGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#ffd27a',
       emissive: '#f59e0b',
-      emissiveIntensity: 1.5,
-      roughness: 0.25,
+      emissiveIntensity: 0.88,
+      roughness: 0.3,
     }),
   );
 
@@ -1188,7 +1193,7 @@ export function buildCityWorld(
       const rUp = new THREE.Mesh(upBarGeo, uplightGlowMat);
       rUp.position.set(w * 0.5, 0.6, 0);
       g.add(lUp, rUp);
-      const heritageGlowLight = new THREE.PointLight('#ffb84d', 32, 46, 1.6);
+      const heritageGlowLight = new THREE.PointLight('#ffb84d', 18, 42, 1.8);
       heritageGlowLight.position.set(0, 8, 6);
       g.add(heritageGlowLight);
     } else {
@@ -1230,6 +1235,8 @@ export function buildCityWorld(
     curve.getPointAt(t, _pt);
     curve.getTangentAt(t, _tan);
     _right.crossVectors(_tan, _up).normalize();
+    const lmPt = _pt.clone();
+    const lmRight = _right.clone();
 
     if (lm.type === 'gate') {
       // 1. Meter 0 — Hizyaz Smart Gate + EV Hyper-Charging Bays
@@ -1240,12 +1247,12 @@ export function buildCityWorld(
         lm.accentColor,
         false,
       );
-      // Side EV hyper-charging canopies
+      // Side EV hyper-charging canopies flanking the start corridor (z = -16)
       const canopyGeo = trackGeo(new THREE.BoxGeometry(6.5, 0.5, 16));
       const chargerGeo = trackGeo(new THREE.BoxGeometry(1.1, 2.8, 0.7));
       for (const side of [-1, 1]) {
         const bay = new THREE.Group();
-        bay.position.copy(_pt).addScaledVector(_right, (city.baseRoadWidth * 0.5 + 8.5) * side);
+        bay.position.copy(lmPt).addScaledVector(lmRight, (city.baseRoadWidth * 0.5 + 8.5) * side);
         bay.position.z -= 16;
         const canopy = new THREE.Mesh(canopyGeo, darkMetalMat);
         canopy.position.y = 5.4;
@@ -1260,6 +1267,66 @@ export function buildCityWorld(
         }
         root.add(bay);
       }
+
+      // South Checkpoint Energy Barrier & twin guard towers behind start line (z = +26)
+      const startHalfW = roadWidthAt(0) * 0.5;
+      const rearBarrierGroup = new THREE.Group();
+      rearBarrierGroup.position.set(lmPt.x, lmPt.y, lmPt.z + 26);
+
+      const curbWall = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(startHalfW * 2 + 8, 1.35, 1.8)),
+        darkMetalMat,
+      );
+      curbWall.position.y = 0.68;
+      rearBarrierGroup.add(curbWall);
+
+      const barrierFieldMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          color: '#06b6d4',
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const barrierField = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(startHalfW * 2 + 2, 4.4)),
+        barrierFieldMat,
+      );
+      barrierField.position.y = 3.55;
+      rearBarrierGroup.add(barrierField);
+
+      const topBar = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(startHalfW * 2 + 8, 0.45, 0.6)),
+        railGlowGold,
+      );
+      topBar.position.y = 5.85;
+      rearBarrierGroup.add(topBar);
+
+      const rearPillarGeo = trackGeo(new THREE.BoxGeometry(2.8, 7.6, 2.8));
+      const guardTowerGeo = trackGeo(new THREE.BoxGeometry(12, 19, 14));
+      for (const side of [-1, 1]) {
+        const pillar = new THREE.Mesh(rearPillarGeo, stoneGoldMat);
+        pillar.position.set(side * (startHalfW + 3.2), 3.8, 0);
+        rearBarrierGroup.add(pillar);
+
+        const tower = new THREE.Mesh(guardTowerGeo, bldgMatStone);
+        tower.position.set(side * (startHalfW + 17), 9.2, 6);
+        rearBarrierGroup.add(tower);
+
+        const towerCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.8, 1.2, 14.8)), gypsumMat);
+        towerCap.position.set(side * (startHalfW + 17), 18.8, 6);
+        rearBarrierGroup.add(towerCap);
+      }
+
+      const rearBackdrop = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(startHalfW * 2 + 46, 12, 6)),
+        basaltMat,
+      );
+      rearBackdrop.position.set(0, 5.5, 22);
+      rearBarrierGroup.add(rearBackdrop);
+
+      root.add(rearBarrierGroup);
     } else if (lm.type === 'roundabout' || lm.type === 'hub') {
       // 2. Dar Salm (450m) & 4. Al-Misbahi (1550m)
       const g = new THREE.Group();
@@ -1325,7 +1392,7 @@ export function buildCityWorld(
       hosp.add(hBand);
 
       // Glowing green medical cross facing road
-      const crossMat = trackMat(new THREE.MeshStandardMaterial({ color: '#34d399', emissive: '#10b981', emissiveIntensity: 2.2 }));
+      const crossMat = trackMat(new THREE.MeshStandardMaterial({ color: '#34d399', emissive: '#10b981', emissiveIntensity: 1.35 }));
       const crossV = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 5.2, 1.6)), crossMat);
       crossV.position.set(12.2, 11.5, 0);
       const crossH = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 1.6, 5.2)), crossMat);
@@ -1433,7 +1500,7 @@ export function buildCityWorld(
   const monorailTrain = new THREE.Group();
   const carGeo = trackGeo(new THREE.BoxGeometry(2.6, 2.2, 11.5));
   const carMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f8fafc', metalness: 0.7, roughness: 0.2 }));
-  const stripeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#06b6d4', emissive: '#06b6d4', emissiveIntensity: 1.8 }));
+  const stripeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#06b6d4', emissive: '#06b6d4', emissiveIntensity: 1.15 }));
   for (let c = 0; c < 3; c++) {
     const car = new THREE.Mesh(carGeo, carMat);
     car.position.z = (c - 1) * 12.2;
@@ -1494,16 +1561,16 @@ export function buildCityWorld(
     new THREE.MeshStandardMaterial({
       color: '#fde68a',
       emissive: '#f59e0b',
-      emissiveIntensity: 2.0,
-      roughness: 0.15,
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
     }),
   );
   const orbRingMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#06b6d4',
       emissive: '#06b6d4',
-      emissiveIntensity: 1.8,
-      roughness: 0.2,
+      emissiveIntensity: 1.15,
+      roughness: 0.22,
     }),
   );
 
@@ -1598,9 +1665,9 @@ export function buildCityWorld(
     new THREE.PointsMaterial({
       map: dustTex,
       color: '#ffd89a',
-      size: 1.35,
+      size: LIGHTING_CONFIG.dust.size,
       transparent: true,
-      opacity: 0.42,
+      opacity: LIGHTING_CONFIG.dust.opacityHigh,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: true,

@@ -388,7 +388,7 @@ function GameShell() {
       initialLanguage={save.language}
       onLanguageChange={(lang: Language) => updateSave((prev) => ({ ...prev, language: lang }))}
     >
-      <div className="relative h-screen w-screen overflow-hidden bg-[#0e1016]">
+      <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#0e1016]">
         <WebGLErrorBoundary
           fallback={<WebGLRecoveryScreen onRetry={() => setMountNonce((n) => n + 1)} />}
         >

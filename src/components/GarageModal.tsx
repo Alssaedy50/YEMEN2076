@@ -139,8 +139,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               />
               <StatBar
                 label={t.nitro}
-                value={active.maxNitro}
-                max={120}
+                value={active.orbNitroGain}
+                max={36}
                 colorClass="bg-sky-400"
                 icon={<Sparkles className="h-3.5 w-3.5 text-sky-400" />}
               />

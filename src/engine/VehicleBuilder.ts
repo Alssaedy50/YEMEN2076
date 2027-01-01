@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { VehicleSpec } from '../types/game';
+import { LIGHTING_CONFIG } from './lightingConfig';
 
 export interface BuiltPlayerVehicle {
   root: THREE.Group;
   bodyGroup: THREE.Group;
+  shadowMesh: THREE.Mesh;
+  shadowMat: THREE.MeshBasicMaterial;
   wheels: THREE.Object3D[];
   frontWheelPivots: THREE.Object3D[];
   brakeLightMat: THREE.MeshStandardMaterial;
@@ -50,103 +53,100 @@ export function buildPlayerSUV(
   const bodyMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: spec.bodyColor,
-      metalness: 0.56,
-      roughness: 0.22,
-      clearcoat: 0.92,
-      clearcoatRoughness: 0.14,
-      reflectivity: 0.95,
-      envMapIntensity: 1.35,
+      metalness: 0.46,
+      roughness: 0.28,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.18,
+      reflectivity: 0.88,
+      envMapIntensity: LIGHTING_CONFIG.vehicle.bodyEnvMapIntensity.high,
     }),
   );
   const darkTrimMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: spec.trimColor,
-      metalness: 0.4,
-      roughness: 0.65,
+      metalness: 0.35,
+      roughness: 0.72,
     }),
   );
   const accentMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: spec.accentColor,
-      metalness: 0.92,
-      roughness: 0.18,
-      envMapIntensity: 1.4,
+      metalness: 0.82,
+      roughness: 0.24,
+      envMapIntensity: 0.9,
     }),
   );
   const glassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: '#0e2238',
-      metalness: 0.85,
-      roughness: 0.06,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      reflectivity: 1.0,
-      envMapIntensity: 1.5,
+      color: '#0d1f33',
+      metalness: 0.78,
+      roughness: 0.1,
+      clearcoat: 0.95,
+      clearcoatRoughness: 0.08,
+      reflectivity: 0.92,
+      envMapIntensity: LIGHTING_CONFIG.vehicle.glassEnvMapIntensity.high,
     }),
   );
   const tireMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#17191d',
-      metalness: 0.05,
-      roughness: 0.88,
-    }),
-  );
-  const rimMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: '#d4af37',
-      metalness: 0.92,
-      roughness: 0.2,
+      color: '#14161a',
+      metalness: 0.04,
+      roughness: 0.92,
     }),
   );
   const headlightGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#fff8db',
-      emissive: '#ffd573',
-      emissiveIntensity: 2.2,
-      roughness: 0.15,
+      color: '#fff4cf',
+      emissive: '#f5be5b',
+      emissiveIntensity: LIGHTING_CONFIG.vehicle.headlightEmissive,
+      roughness: 0.2,
     }),
   );
   const brakeLightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#7f1d1d',
-      emissive: '#ef4444',
-      emissiveIntensity: 1.0,
-      roughness: 0.2,
+      color: LIGHTING_CONFIG.vehicle.brakeIdleColor,
+      emissive: '#dc2626',
+      emissiveIntensity: LIGHTING_CONFIG.vehicle.brakeIdleEmissive,
+      roughness: 0.25,
     }),
   );
   const cyanAccentMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#06b6d4',
       emissive: '#06b6d4',
-      emissiveIntensity: 1.5,
-      roughness: 0.2,
+      emissiveIntensity: LIGHTING_CONFIG.vehicle.cyanAccentEmissive,
+      roughness: 0.25,
     }),
   );
   const flameMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: '#38bdf8',
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
   );
 
-  // Soft radial contact shadow beneath SUV (lifted cleanly above y=0.02 road to avoid z-fighting)
-  const shadowGeo = trackGeo(new THREE.PlaneGeometry(3.7, 6.4));
+  // Soft radial contact shadow beneath vehicle (grounded flush just above y=0.02 road)
+  const shadowGeo = trackGeo(
+    new THREE.PlaneGeometry(LIGHTING_CONFIG.vehicle.shadowWidth, LIGHTING_CONFIG.vehicle.shadowLength),
+  );
   shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: contactShadowTex,
       transparent: true,
-      opacity: 0.82,
+      opacity: LIGHTING_CONFIG.vehicle.shadowOpacity,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -2,
     }),
   );
   const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-  shadowMesh.position.y = 0.055;
+  shadowMesh.position.y = LIGHTING_CONFIG.vehicle.shadowGroundY;
+  shadowMesh.renderOrder = 1;
   root.add(shadowMesh);
 
   // 1. Lower armored skid chassis + rear aerodynamic diffuser
@@ -437,9 +437,7 @@ export function buildPlayerSUV(
     }),
   );
 
-  // Unused default rimMat cleanup keep reference
-  void rimMat;
-
+  // Remove unused rimMat reference (custom rims are generated per vehicle spec below)
   const wheelPositions: Array<{ x: number; z: number; front: boolean }> = [
     { x: -1.14, z: -1.48, front: true },
     { x: 1.14, z: -1.48, front: true },
@@ -499,6 +497,8 @@ export function buildPlayerSUV(
   return {
     root,
     bodyGroup,
+    shadowMesh,
+    shadowMat,
     wheels,
     frontWheelPivots,
     brakeLightMat,

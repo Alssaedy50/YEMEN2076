@@ -144,7 +144,7 @@ export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, lab
       onPointerUp={handlePointerEnd}
       onPointerCancel={handlePointerEnd}
       onContextMenu={(e) => e.preventDefault()}
-      className="touch-control-pad relative flex h-28 w-28 cursor-grab items-center justify-center rounded-full active:cursor-grabbing sm:h-32 sm:w-32"
+      className="touch-control-pad relative flex h-24 w-24 shrink-0 cursor-grab items-center justify-center rounded-full active:cursor-grabbing sm:h-32 sm:w-32 [@media(max-height:500px)]:h-[84px] [@media(max-height:500px)]:w-[84px]"
       style={{
         background: 'rgba(12, 15, 22, 0.72)',
         border: '1px solid rgba(245, 158, 11, 0.35)',

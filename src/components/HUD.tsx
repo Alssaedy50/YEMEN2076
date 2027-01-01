@@ -75,12 +75,12 @@ export const HUD: React.FC<HUDProps> = ({
 
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between py-2.5 sm:py-3.5"
+      className="pointer-events-none fixed inset-0 z-20 box-border flex h-[100dvh] flex-col justify-between overflow-hidden"
       style={{
-        paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
-        paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
-        paddingTop: 'max(0.625rem, env(safe-area-inset-top))',
-        paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(0.75rem, env(safe-area-inset-left, 0px))',
+        paddingRight: 'max(0.75rem, env(safe-area-inset-right, 0px))',
+        paddingTop: 'max(0.5rem, env(safe-area-inset-top, 0px))',
+        paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
       }}
     >
       {/* Subtle collision peripheral edge flash */}
@@ -93,10 +93,10 @@ export const HUD: React.FC<HUDProps> = ({
       )}
 
       {/* TOP CLUSTER: Safe non-clipping Timer + Full-text Progress Bar + Utility Buttons */}
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1 sm:gap-1.5 [@media(max-height:500px)]:gap-1">
         {/* Row 1: Compact safe bar (dir=ltr ensures Pause/Mute never clip on narrow RTL mobile!) */}
         <div className="flex items-center justify-between gap-2 w-full" dir="ltr">
-          {/* Left utilities: Pause + Fullscreen + Mute */}
+          {/* Left utilities: Pause + Mute + Fullscreen + Camera */}
           <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
             <button
               type="button"
@@ -106,9 +106,9 @@ export const HUD: React.FC<HUDProps> = ({
                 e.currentTarget.blur();
                 onPause();
               }}
-              className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
+              className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:w-8 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
             >
-              <Pause className="h-4 w-4 sm:h-5 sm:w-5" />
+              <Pause className="h-4 w-4 sm:h-5 sm:w-5 [@media(max-height:500px)]:h-4 [@media(max-height:500px)]:w-4" />
             </button>
             <button
               type="button"
@@ -118,7 +118,7 @@ export const HUD: React.FC<HUDProps> = ({
                 e.currentTarget.blur();
                 onToggleMute();
               }}
-              className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
+              className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:w-8 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
             >
               {muted ? <VolumeX className="h-4 w-4 text-amber-400" /> : <Volume2 className="h-4 w-4" />}
             </button>
@@ -130,7 +130,7 @@ export const HUD: React.FC<HUDProps> = ({
                 e.currentTarget.blur();
                 onToggleFullscreen();
               }}
-              className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
+              className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:w-8 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
             >
               {isFullscreen ? <Minimize2 className="h-4 w-4 text-cyan-300" /> : <Maximize2 className="h-4 w-4" />}
             </button>
@@ -143,10 +143,10 @@ export const HUD: React.FC<HUDProps> = ({
                 e.currentTarget.blur();
                 onCycleCamera();
               }}
-              className="game-surface flex h-9 px-2 sm:h-10 sm:px-2.5 items-center justify-center gap-1 rounded-xl text-[#f5efe6] hover:bg-white/12"
+              className="game-surface flex h-9 px-2 sm:h-10 sm:px-2.5 [@media(max-height:500px)]:h-8 items-center justify-center gap-1 rounded-xl text-[#f5efe6] hover:bg-white/12"
             >
               <Camera className={`h-4 w-4 ${cameraMode === 'hood' ? 'text-amber-300' : cameraMode === 'wide' ? 'text-cyan-300' : ''}`} />
-              <span className="hidden sm:inline text-[10px] font-bold">
+              <span className="hidden sm:inline [@media(max-height:500px)]:hidden text-[10px] font-bold">
                 {cameraMode === 'hood'
                   ? language === 'ar'
                     ? 'أمامية'
@@ -162,12 +162,12 @@ export const HUD: React.FC<HUDProps> = ({
             </button>
           </div>
 
-          {/* Center Progress Mini-Map Bar (full readable label — zero ellipsis truncation!) */}
+          {/* Center Progress Mini-Map Bar (full readable label — compact height on short landscape!) */}
           <div
             dir={language === 'ar' ? 'rtl' : 'ltr'}
-            className="game-surface flex-1 min-w-0 max-w-md rounded-xl px-2 py-1 sm:px-3.5 sm:py-1.5"
+            className="game-surface flex-1 min-w-0 max-w-md rounded-xl px-2 py-1 sm:px-3.5 sm:py-1.5 [@media(max-height:500px)]:py-1"
           >
-            <div className="flex items-center justify-between gap-2 text-[9px] sm:text-xs font-bold text-[#e6dccb] whitespace-nowrap">
+            <div className="flex items-center justify-between gap-2 text-[9px] sm:text-xs [@media(max-height:500px)]:text-[10px] font-bold text-[#e6dccb] whitespace-nowrap">
               <span className="shrink-0">{t.corridorLabel}</span>
               <span className="font-numeral text-amber-300 shrink-0">
                 {snapshot.distanceMeters}/{snapshot.totalMeters}{t.distanceUnit}
@@ -200,13 +200,13 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
 
           {/* Right: Compact Timer */}
-          <div className="game-surface rounded-xl px-2.5 py-1.5 sm:px-3.5 shrink-0 text-center">
+          <div className="game-surface rounded-xl px-2.5 py-1.5 sm:px-3.5 [@media(max-height:500px)]:py-1 shrink-0 text-center">
             <div className="text-[9px] sm:text-[10px] font-semibold text-[#c9bfa9] leading-none">
               {t.time}
             </div>
             <div
               data-testid="hud-timer"
-              className="font-numeral mt-0.5 text-sm font-bold text-[#fff9ee] sm:text-lg leading-none"
+              className="font-numeral mt-0.5 text-sm font-bold text-[#fff9ee] sm:text-lg [@media(max-height:500px)]:text-sm leading-none"
             >
               {formatRaceTime(snapshot.elapsedSeconds)}
             </div>
@@ -215,31 +215,36 @@ export const HUD: React.FC<HUDProps> = ({
 
         {/* Row 2: Compact Side-Edge Speedometer & Nitro Gauge (NEVER overlaps the 3D car!) */}
         <div className="flex items-start justify-between gap-2 w-full" dir="ltr">
-          {/* Top-Left Nitro Gauge + landscape-docked Landmark Banner so 3D arch text stays 100% clear */}
-          <div className="flex flex-col items-start gap-1.5">
-            <div
-              className="rounded-xl px-2.5 py-1.5 w-28 sm:w-36"
-              style={{
-                backgroundColor: 'rgba(14, 16, 22, 0.72)',
-                border: '1px solid rgba(6, 182, 212, 0.35)',
-              }}
-            >
-              <div className="flex items-center justify-between text-[10px] font-bold">
-                <span className="flex items-center gap-1 text-cyan-300">
-                  <Zap className="h-3 w-3 shrink-0" />
-                  <span>{t.nitro}</span>
-                </span>
-                <span className="font-numeral text-[#f5efe6]">{Math.round(snapshot.nitro)}%</span>
-              </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+          {/* Top-Left Nitro Gauge + compact GPS Mini-Map */}
+          <div className="flex flex-col items-start gap-1">
+            {(() => {
+              const clampedNitro = Math.max(0, Math.min(100, Math.round(snapshot.nitro)));
+              return (
                 <div
-                  className={`h-full rounded-full transition-all duration-75 ${
-                    snapshot.nitroActive ? 'bg-amber-400' : 'bg-cyan-400'
-                  }`}
-                  style={{ width: `${Math.min(100, Math.max(0, snapshot.nitro))}%` }}
-                />
-              </div>
-            </div>
+                  className="rounded-xl px-2.5 py-1.5 [@media(max-height:500px)]:py-1 w-28 sm:w-36"
+                  style={{
+                    backgroundColor: 'rgba(14, 16, 22, 0.76)',
+                    border: '1px solid rgba(6, 182, 212, 0.35)',
+                  }}
+                >
+                  <div className="flex items-center justify-between text-[10px] font-bold">
+                    <span className="flex items-center gap-1 text-cyan-300">
+                      <Zap className="h-3 w-3 shrink-0" />
+                      <span>{t.nitro}</span>
+                    </span>
+                    <span className="font-numeral text-[#f5efe6]">{clampedNitro}%</span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className={`h-full rounded-full transition-all duration-75 ${
+                        snapshot.nitroActive ? 'bg-amber-400' : 'bg-cyan-400'
+                      }`}
+                      style={{ width: `${clampedNitro}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             <GpsMiniMap
               city={city}
@@ -370,35 +375,35 @@ export const HUD: React.FC<HUDProps> = ({
       {/* ERGONOMIC BOTTOM CONTROLS (Always fixed LTR positions: Steering Bottom-Left, Pedals Bottom-Right) */}
       <div
         dir="ltr"
-        className={`pointer-events-none flex items-end justify-between gap-3 w-full ${showTouchControls ? "" : "lg:hidden"}`}
+        className={`pointer-events-none flex items-end justify-between gap-3 w-full pb-1.5 shrink-0 ${showTouchControls ? "" : "lg:hidden"}`}
       >
         {/* BOTTOM-LEFT: Arrows OR Steering Wheel OR COMPLETELY HIDDEN in Gyroscope mode */}
-        <div className="pointer-events-auto flex items-end">
+        <div className="pointer-events-auto flex items-end shrink-0">
           {controlMode === 'arrows' && (
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 aria-label={t.steerLeft}
                 {...bindPress('left')}
-                className="touch-control-pad flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-2xl text-[#fff9ee] active:bg-amber-500 active:text-[#0e1016]"
+                className="touch-control-pad flex h-14 w-14 sm:h-16 sm:w-16 [@media(max-height:500px)]:h-12 [@media(max-height:500px)]:w-12 items-center justify-center rounded-2xl text-[#fff9ee] active:bg-amber-500 active:text-[#0e1016]"
                 style={{
-                  backgroundColor: 'rgba(14, 16, 22, 0.72)',
+                  backgroundColor: 'rgba(14, 16, 22, 0.76)',
                   border: '1px solid rgba(245, 158, 11, 0.42)',
                 }}
               >
-                <ChevronLeft className="h-8 w-8" />
+                <ChevronLeft className="h-7 w-7 sm:h-8 sm:w-8" />
               </button>
               <button
                 type="button"
                 aria-label={t.steerRight}
                 {...bindPress('right')}
-                className="touch-control-pad flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-2xl text-[#fff9ee] active:bg-amber-500 active:text-[#0e1016]"
+                className="touch-control-pad flex h-14 w-14 sm:h-16 sm:w-16 [@media(max-height:500px)]:h-12 [@media(max-height:500px)]:w-12 items-center justify-center rounded-2xl text-[#fff9ee] active:bg-amber-500 active:text-[#0e1016]"
                 style={{
-                  backgroundColor: 'rgba(14, 16, 22, 0.72)',
+                  backgroundColor: 'rgba(14, 16, 22, 0.76)',
                   border: '1px solid rgba(245, 158, 11, 0.42)',
                 }}
               >
-                <ChevronRight className="h-8 w-8" />
+                <ChevronRight className="h-7 w-7 sm:h-8 sm:w-8" />
               </button>
             </div>
           )}
@@ -411,23 +416,23 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
 
         {/* BOTTOM-RIGHT: Nitro + Brake + Gas (Gas hides softly if autoAccelerate is on, or stays clickable) */}
-        <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-2">
+        <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             aria-label={t.nitroBtn}
             {...bindPress('nitro')}
-            className="touch-control-pad flex h-12 w-12 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-2xl bg-cyan-500/88 text-[#0e1016] font-extrabold active:bg-cyan-300 shadow-lg"
+            className="touch-control-pad flex h-[54px] min-w-[54px] px-1.5 py-1 sm:h-14 sm:min-w-[58px] [@media(max-height:500px)]:h-[52px] [@media(max-height:500px)]:min-w-[52px] flex-col items-center justify-center rounded-2xl bg-cyan-500/92 text-[#0e1016] font-extrabold active:bg-cyan-300 shadow-lg"
           >
-            <Zap className="h-4 w-4 sm:h-5 sm:w-5" />
-            <span className="text-[9px] sm:text-[10px] leading-none mt-0.5">{t.nitroBtn}</span>
+            <Zap className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
+            <span className="text-[10px] leading-tight whitespace-nowrap mt-0.5">{t.nitroBtn}</span>
           </button>
           <button
             type="button"
             aria-label={t.brake}
             {...bindPress('brake')}
-            className="touch-control-pad flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-2xl text-[11px] font-bold text-rose-300 active:bg-rose-500 active:text-white"
+            className="touch-control-pad flex h-[54px] min-w-[54px] px-1.5 sm:h-14 sm:min-w-[58px] [@media(max-height:500px)]:h-[52px] [@media(max-height:500px)]:min-w-[52px] items-center justify-center rounded-2xl text-[11px] font-bold leading-tight whitespace-nowrap text-rose-300 active:bg-rose-500 active:text-white"
             style={{
-              backgroundColor: 'rgba(14, 16, 22, 0.76)',
+              backgroundColor: 'rgba(14, 16, 22, 0.8)',
               border: '1px solid rgba(244, 63, 94, 0.45)',
             }}
           >
@@ -438,7 +443,7 @@ export const HUD: React.FC<HUDProps> = ({
               type="button"
               aria-label={t.gas}
               {...bindPress('throttle')}
-              className="touch-control-pad flex h-16 w-14 sm:h-20 sm:w-16 items-center justify-center rounded-2xl bg-amber-500/92 text-xs sm:text-sm font-extrabold text-[#0e1016] active:bg-amber-300 shadow-lg"
+              className="touch-control-pad flex h-16 min-w-[58px] px-2 sm:h-20 sm:min-w-[66px] [@media(max-height:500px)]:h-[66px] [@media(max-height:500px)]:min-w-[58px] items-center justify-center rounded-2xl bg-amber-500/94 text-xs sm:text-sm font-extrabold leading-tight whitespace-nowrap text-[#0e1016] active:bg-amber-300 shadow-lg"
             >
               {t.gas}
             </button>

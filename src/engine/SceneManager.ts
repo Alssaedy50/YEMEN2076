@@ -19,6 +19,7 @@ import { CanvasSignGenerator } from './CanvasSignGenerator';
 import {
   buildRunSummary,
   clamp,
+  clampNitro,
   damp,
   getLightingProgress,
   InputState,
@@ -36,6 +37,7 @@ import { buildCityWorld, BuiltCityWorld } from './ProceduralRoadBuilder';
 import { TrafficAI } from './TrafficAI';
 import { buildPlayerSUV, BuiltPlayerVehicle } from './VehicleBuilder';
 import { LoadedGlbVehicle, tryLoadVehicleGlb } from './VehicleModelLoader';
+import { LIGHTING_CONFIG } from './lightingConfig';
 
 export interface SceneManagerCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -180,7 +182,7 @@ export class SceneManager {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = LIGHTING_CONFIG.toneMappingExposure;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(width, height);
     this.container.appendChild(this.renderer.domElement);
@@ -197,9 +199,10 @@ export class SceneManager {
     // Camera
     this.camera = new THREE.PerspectiveCamera(62, width / height, 0.4, 620);
 
-    // Mandatory studio environment reflection map via RoomEnvironment + PMREMGenerator
+    // Mandatory studio environment reflection map via RoomEnvironment + PMREMGenerator (controlled to prevent glare)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = LIGHTING_CONFIG.envMapIntensity;
     pmrem.dispose();
 
     // Rich multi-stop sky dome shader (warm golden sunset -> deep twilight indigo with glowing stars)
@@ -248,14 +251,14 @@ export class SceneManager {
           vec3 sky = mix(lowBand, uTopColor, smoothstep(0.22, 0.85, h));
 
           // Distant horizon glow band + subtle city-light wash by Bab Al-Yemen twilight
-          float horizonBand = exp(-abs(dir.y - 0.02) * 10.0);
-          vec3 sunsetWash = vec3(0.96, 0.56, 0.24);
-          vec3 cityTwilightGlow = mix(vec3(0.56, 0.28, 0.68), vec3(0.98, 0.62, 0.24), smoothstep(-0.3, 0.5, -dir.z));
-          sky += mix(sunsetWash, cityTwilightGlow, uNightFactor) * horizonBand * mix(0.36, 0.46, uNightFactor);
+          float horizonBand = exp(-abs(dir.y - 0.02) * 11.0);
+          vec3 sunsetWash = vec3(0.92, 0.52, 0.22);
+          vec3 cityTwilightGlow = mix(vec3(0.52, 0.26, 0.64), vec3(0.92, 0.56, 0.22), smoothstep(-0.3, 0.5, -dir.z));
+          sky += mix(sunsetWash, cityTwilightGlow, uNightFactor) * horizonBand * mix(0.24, 0.34, uNightFactor);
 
-          // Solar / twilight directional halo
+          // Solar / twilight directional halo (controlled so Selective Bloom never washes out sky)
           float sunDot = max(dot(dir, uSunDir), 0.0001);
-          sky += uSunColor * pow(sunDot, 16.0) * mix(0.45, 0.24, uNightFactor);
+          sky += uSunColor * pow(sunDot, 18.0) * mix(0.26, 0.16, uNightFactor);
 
           // Procedural subtle twinkling stars fading in as twilight deepens
           float starMask = smoothstep(0.08, 0.34, dir.y) * smoothstep(0.20, 0.85, uNightFactor);
@@ -324,9 +327,9 @@ export class SceneManager {
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        0.38,
-        0.46,
-        0.82,
+        LIGHTING_CONFIG.bloom.strengthHigh,
+        LIGHTING_CONFIG.bloom.radius,
+        LIGHTING_CONFIG.bloom.threshold,
       );
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(new OutputPass());
@@ -409,10 +412,20 @@ export class SceneManager {
     }
 
     // Scale luxury reflections, particles, sky-taxis, headlight cones & tire trails cleanly
-    this.player.bodyMat.envMapIntensity = isLow ? 0.65 : isMed ? 1.05 : 1.38;
-    this.player.glassMat.envMapIntensity = isLow ? 0.7 : isMed ? 1.15 : 1.5;
+    this.player.bodyMat.envMapIntensity = isLow
+      ? LIGHTING_CONFIG.vehicle.bodyEnvMapIntensity.low
+      : isMed
+        ? LIGHTING_CONFIG.vehicle.bodyEnvMapIntensity.medium
+        : LIGHTING_CONFIG.vehicle.bodyEnvMapIntensity.high;
+    this.player.glassMat.envMapIntensity = isLow
+      ? LIGHTING_CONFIG.vehicle.glassEnvMapIntensity.low
+      : isMed
+        ? LIGHTING_CONFIG.vehicle.glassEnvMapIntensity.medium
+        : LIGHTING_CONFIG.vehicle.glassEnvMapIntensity.high;
     this.world.dustPoints.visible = !isLow;
-    this.world.dustMaterial.opacity = isMed ? 0.28 : 0.42;
+    this.world.dustMaterial.opacity = isMed
+      ? LIGHTING_CONFIG.dust.opacityMedium
+      : LIGHTING_CONFIG.dust.opacityHigh;
     this.world.skyTaxis.forEach((taxi, idx) => {
       taxi.mesh.visible = !isLow || idx % 3 === 0;
     });
@@ -431,9 +444,11 @@ export class SceneManager {
     // Selective Bloom enabled on Medium/High hardware WebGL; bypassed on Low/Software for 60 FPS
     this.useComposer = !this.isSoftwareGl && !isLow && this.composer !== null;
     if (this.composer && this.bloomPass) {
-      this.bloomPass.strength = isMed ? 0.26 : 0.4;
-      this.bloomPass.radius = isMed ? 0.36 : 0.48;
-      this.bloomPass.threshold = 0.82;
+      this.bloomPass.strength = isMed
+        ? LIGHTING_CONFIG.bloom.strengthMedium
+        : LIGHTING_CONFIG.bloom.strengthHigh;
+      this.bloomPass.radius = LIGHTING_CONFIG.bloom.radius;
+      this.bloomPass.threshold = LIGHTING_CONFIG.bloom.threshold;
       const w = Math.max(1, this.container.clientWidth || window.innerWidth);
       const h = Math.max(1, this.container.clientHeight || window.innerHeight);
       this.composer.setPixelRatio(this.renderer.getPixelRatio());
@@ -522,7 +537,7 @@ export class SceneManager {
   public startRun(): void {
     this.state = 'playing';
     this.vehicleState = createInitialFreeDriveState();
-    this.vehicleState.nitro = Math.min(this.vehicleSpec.maxNitro, 65);
+    this.vehicleState.nitro = clampNitro(65, this.vehicleSpec.maxNitro);
     this.clearInput();
     this.runElapsed = 0;
     this.orbsCollected = 0;
@@ -664,9 +679,11 @@ export class SceneManager {
       if (!m.userData.baseEmissive) m.userData.baseEmissive = m.emissiveIntensity;
       m.emissiveIntensity = (m.userData.baseEmissive as number) * glowFactor;
     }
-    this.player.headlightConeMat.opacity = THREE.MathUtils.lerp(0.032, 0.11, progress);
+    this.player.headlightConeMat.opacity = THREE.MathUtils.lerp(0.024, 0.08, progress);
     this.world.dustMaterial.opacity =
-      (this.graphicsQuality === 'medium' ? 0.28 : 0.42) * THREE.MathUtils.lerp(1.0, 0.45, progress);
+      (this.graphicsQuality === 'medium'
+        ? LIGHTING_CONFIG.dust.opacityMedium
+        : LIGHTING_CONFIG.dust.opacityHigh) * THREE.MathUtils.lerp(1.0, 0.45, progress);
   }
 
   private syncPlayerTransform(): void {
@@ -703,22 +720,40 @@ export class SceneManager {
         w.rotation.x = this.wheelRotation;
       }
       for (const m of this.glbVehicle.brakeLightMats) {
-        m.emissiveIntensity = this.input.brake ? 6.0 : 0.85;
+        m.emissiveIntensity = this.input.brake
+          ? LIGHTING_CONFIG.vehicle.brakeActiveEmissive
+          : LIGHTING_CONFIG.vehicle.brakeIdleEmissive;
       }
     }
 
-    // Dynamic brake light brightness, glowing speed/drift tire-trails & Nitro exhaust cones
-    this.player.brakeLightMat.emissiveIntensity = this.input.brake ? 6.0 : 0.85;
-    this.player.brakeLightMat.color.set(this.input.brake ? '#ff4d4d' : '#7f1d1d');
+    // Keep contact shadow anchored on asphalt surface (softening subtly while airborne)
+    const airH = Math.max(0, this.vehicleState.verticalOffset);
+    this.player.shadowMesh.position.y = LIGHTING_CONFIG.vehicle.shadowGroundY - airH;
+    const shadowScale = 1 + Math.min(0.45, airH * 0.12);
+    this.player.shadowMesh.scale.set(shadowScale, 1, shadowScale);
+    this.player.shadowMat.opacity = Math.max(
+      0.22,
+      LIGHTING_CONFIG.vehicle.shadowOpacity - airH * 0.18,
+    );
+
+    // Balanced brake light brightness (crisp glowing red without bloom whiteout), tire trails & Nitro flames
+    this.player.brakeLightMat.emissiveIntensity = this.input.brake
+      ? LIGHTING_CONFIG.vehicle.brakeActiveEmissive
+      : LIGHTING_CONFIG.vehicle.brakeIdleEmissive;
+    this.player.brakeLightMat.color.set(
+      this.input.brake
+        ? LIGHTING_CONFIG.vehicle.brakeActiveColor
+        : LIGHTING_CONFIG.vehicle.brakeIdleColor,
+    );
     const kmhNow = speedMsToKmh(Math.abs(this.vehicleState.speed));
     const drifting = this.vehicleState.driftIntensity > 0.25 && !this.vehicleState.isAirborne;
     const trailTarget =
       this.graphicsQuality !== 'low' && (this.vehicleState.nitroActive || drifting || kmhNow > 105)
         ? this.vehicleState.nitroActive
-          ? 0.45
+          ? 0.26
           : drifting
-            ? clamp(0.18 + this.vehicleState.driftIntensity * 0.36, 0, 0.52)
-            : clamp((kmhNow - 105) / 65, 0, 0.22)
+            ? clamp(0.14 + this.vehicleState.driftIntensity * 0.22, 0, 0.34)
+            : clamp((kmhNow - 105) / 85, 0, 0.14)
         : 0;
     this.player.tireTrailMat.opacity = trailTarget;
     this.player.tireTrailMat.color.set(
@@ -733,18 +768,18 @@ export class SceneManager {
     for (const tr of this.player.tireTrails) {
       tr.visible = trailTarget > 0.01 && !this.vehicleState.isAirborne;
       if (tr.visible) {
-        tr.scale.z = this.vehicleState.nitroActive ? 1.45 : 0.9;
+        tr.scale.z = this.vehicleState.nitroActive ? 1.35 : 0.85;
       }
     }
     for (const flame of this.player.nitroFlames) {
       flame.visible = this.vehicleState.nitroActive;
       if (this.vehicleState.nitroActive) {
-        const flicker = 0.85 + Math.random() * 0.45;
+        const flicker = 0.85 + Math.random() * 0.4;
         flame.scale.set(1, 1, flicker);
       }
     }
 
-    // Keep shadow camera centered around the player SUV following the dynamic sun offset
+    // Keep shadow camera centered around the player vehicle following the dynamic sun offset
     this.sunLight.position.copy(this.player.root.position).add(this.currentSunOffset);
     this.sunLight.target.position.copy(this.player.root.position);
   }
@@ -758,13 +793,13 @@ export class SceneManager {
   }
 
   private snapTitleCamera(time: number): void {
-    // Slow cinematic hero orbit around the 4x4 cruiser keeping Hizyaz Smart Gate arch 100% clear above the card!
-    const angle = Math.sin(time * 0.22) * 0.52;
-    const dist = this.camera.aspect < 1 ? 18.5 : 15.8;
-    const height = this.camera.aspect < 1 ? 5.8 : 4.8 + Math.sin(time * 0.3) * 0.45;
-    this.camera.position.set(Math.sin(angle) * dist, height, Math.cos(angle) * dist - 1.0);
-    // Look slightly below mid-arch so the gate banner sits cleanly in upper-middle viewport
-    this.camera.lookAt(0, 4.4, -30);
+    // Slow cinematic hero orbit inside Hizyaz checkpoint plaza (never clips rear barrier at z=+26!)
+    const angle = Math.sin(time * 0.22) * 0.48;
+    const dist = this.camera.aspect < 1 ? 15.2 : 12.8;
+    const height = this.camera.aspect < 1 ? 4.8 : 3.9 + Math.sin(time * 0.3) * 0.32;
+    this.camera.position.set(Math.sin(angle) * dist, height, Math.cos(angle) * dist - 0.6);
+    // Look smoothly past the vehicle toward Hizyaz Smart Gate arch
+    this.camera.lookAt(0, 3.6, -28);
     const titleFov = this.getBaseFov() - 2;
     if (Math.abs(this.camera.fov - titleFov) > 0.1) {
       this.camera.fov = titleFov;
@@ -778,14 +813,14 @@ export class SceneManager {
     this.world.curve.getTangentAt(t, _tan);
     _right.crossVectors(_tan, _up).normalize();
     const isPortrait = this.camera.aspect < 1;
-    const camDist = isPortrait ? 13.8 : 12.6;
-    const camHeight = isPortrait ? 6.1 : 5.5;
+    const camDist = isPortrait ? 12.2 : 11.2;
+    const camHeight = isPortrait ? 5.2 : 4.55;
     this.camera.position
       .copy(_pt)
       .addScaledVector(_right, this.vehicleState.lateralOffset * 0.8)
       .addScaledVector(_tan, -camDist);
     this.camera.position.y += camHeight;
-    this.camera.lookAt(_pt.x + _tan.x * 24, _pt.y + 2.3, _pt.z + _tan.z * 24);
+    this.camera.lookAt(_pt.x + _tan.x * 20, _pt.y + 1.9, _pt.z + _tan.z * 20);
   }
 
   private updateAmbientAnimations(dt: number): void {
@@ -977,7 +1012,7 @@ export class SceneManager {
       } else if (tHit.nearMiss) {
         this.nearMissCount++;
         this.nearMissFlash = 1.0;
-        this.vehicleState.nitro = Math.min(this.vehicleSpec.maxNitro, this.vehicleState.nitro + 12);
+        this.vehicleState.nitro = clampNitro(this.vehicleState.nitro + 12, this.vehicleSpec.maxNitro);
         this.sound.playNearMiss();
         this.vibrate(20);
         for (let s = 0; s < 5; s++) {
@@ -997,9 +1032,9 @@ export class SceneManager {
           orb.collected = true;
           orb.mesh.visible = false;
           this.orbsCollected++;
-          this.vehicleState.nitro = Math.min(
-            this.vehicleSpec.maxNitro,
+          this.vehicleState.nitro = clampNitro(
             this.vehicleState.nitro + this.vehicleSpec.orbNitroGain,
+            this.vehicleSpec.maxNitro,
           );
           this.sound.playOrbPickup();
           this.vibrate(18);
@@ -1104,9 +1139,9 @@ export class SceneManager {
         this.camera.position.lerp(_camTarget, 1 - Math.exp(-24 * dt));
       } else {
         const isWide = this.cameraMode === 'wide';
-        const baseDist = isWide ? (isPortrait ? 19.2 : 17.8) : isPortrait ? 13.8 : 12.6;
-        const baseHeight = isWide ? (isPortrait ? 8.6 : 7.8) : isPortrait ? 6.1 : 5.5;
-        const camDist = this.vehicleState.nitroActive ? baseDist + 1.8 : baseDist;
+        const baseDist = isWide ? (isPortrait ? 17.8 : 16.2) : isPortrait ? 12.2 : 11.2;
+        const baseHeight = isWide ? (isPortrait ? 7.8 : 7.0) : isPortrait ? 5.2 : 4.55;
+        const camDist = this.vehicleState.nitroActive ? baseDist + 1.5 : baseDist;
 
         _camTarget.set(
           this.vehicleState.worldX - fwdX * camDist,
@@ -1260,7 +1295,7 @@ export class SceneManager {
       totalMeters: this.city.totalMeters,
       progress: clamp(dist / this.city.totalMeters, 0, 1),
       elapsedSeconds: this.runElapsed,
-      nitro: this.vehicleState.nitro,
+      nitro: Math.round(clampNitro(this.vehicleState.nitro, this.vehicleSpec.maxNitro)),
       nitroActive: this.vehicleState.nitroActive,
       orbsCollected: this.orbsCollected,
       collisions: this.collisions,
