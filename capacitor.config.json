@@ -1,0 +1,21 @@
+{
+  "appId": "com.yemen2076.futurehorizons",
+  "appName": "اليمن 2076",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0a0f1c",
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "backgroundColor": "#0a0f1c",
+      "showSpinner": false
+    }
+  }
+}
