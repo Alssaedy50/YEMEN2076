@@ -101,6 +101,8 @@ export interface Translations {
   atmoRain: string;
   atmoDay: string;
   grandPrixStart: string;
+  driftBtn: string;
+  wetGrip: string;
 }
 
 export const translations: Record<Language, Translations> = {
@@ -166,7 +168,7 @@ export const translations: Record<Language, Translations> = {
     shareResult: 'نسخ بطاقة النتيجة',
     copiedToast: 'تم نسخ النتيجة للمشاركة',
     playAgain: 'العب مجدداً',
-    desktopHint: 'WASD أو الأسهم للقيادة · Space للنيترو · P إيقاف مؤقت',
+    desktopHint: 'WASD أو الأسهم للقيادة · Shift للانجراف · Space للنيترو · P إيقاف مؤقت',
     steerLeft: 'يسار',
     steerRight: 'يمين',
     gas: 'تسارع',
@@ -176,7 +178,7 @@ export const translations: Record<Language, Translations> = {
     webglErrorBody: 'تم فقدان سياق WebGL أو أن الجهاز لا يدعمه حالياً. يمكنك إعادة المحاولة.',
     retryRender: 'إعادة التشغيل',
     provincePreviewLocked: 'قريباً في التحديثات القادمة',
-    distanceLabel: '2.2 كم',
+    distanceLabel: '2.6 كم',
     eraLabel: 'عام 2076',
     corridorLabel: 'حزيز ← باب اليمن',
     routeHeader: 'محطات المسار',
@@ -205,6 +207,8 @@ export const translations: Record<Language, Translations> = {
     atmoRain: 'مطر',
     atmoDay: 'نهار',
     grandPrixStart: 'جائزة صنعاء الكبرى 2076',
+    driftBtn: 'انجراف',
+    wetGrip: 'طريق مبلل',
   },
   en: {
     appName: 'Yemen 2076',
@@ -268,7 +272,7 @@ export const translations: Record<Language, Translations> = {
     shareResult: 'Copy Result Card',
     copiedToast: 'Result copied to clipboard',
     playAgain: 'Play Again',
-    desktopHint: 'WASD / Arrows Drive · Space Nitro · P Pause',
+    desktopHint: 'WASD / Arrows Drive · Shift Drift · Space Nitro · P Pause',
     steerLeft: 'Left',
     steerRight: 'Right',
     gas: 'Gas',
@@ -278,7 +282,7 @@ export const translations: Record<Language, Translations> = {
     webglErrorBody: 'WebGL context was lost or is unavailable on this device. Tap below to recover.',
     retryRender: 'Retry Display',
     provincePreviewLocked: 'Coming in a future update',
-    distanceLabel: '2.2 km',
+    distanceLabel: '2.6 km',
     eraLabel: 'Year 2076',
     corridorLabel: 'Hizyaz → Bab Al-Yemen',
     routeHeader: 'Corridor Anchors',
@@ -307,5 +311,7 @@ export const translations: Record<Language, Translations> = {
     atmoRain: 'Rain',
     atmoDay: 'Day',
     grandPrixStart: 'SANAA GRAND PRIX 2076',
+    driftBtn: 'Drift',
+    wetGrip: 'Wet Road',
   },
 };

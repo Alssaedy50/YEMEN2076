@@ -250,3 +250,108 @@ test('nitro never exceeds 100% for any vehicle including EV passive regen', () =
     assert.ok(state.nitro <= 100, `expected ${v.id} nitro <= 100 after regen, got ${state.nitro}`);
   }
 });
+
+test('WGS84 Sanaa GPS projection preserves real bearings and exact zero-gap branch seams', async () => {
+  const {
+    buildProjectedSanaaNetwork,
+    headingRadToCompass,
+    projectLatLonToMeters,
+    SANAA_GPS_ANCHORS,
+  } = await import('../data/cities/sanaaGeoProjection');
+  const net = buildProjectedSanaaNetwork();
+
+  // Al-Saleh Mosque is south of Bab Al-Yemen and west of Taiz St
+  const mosque = projectLatLonToMeters(
+    SANAA_GPS_ANCHORS.alSalehMosque.lat,
+    SANAA_GPS_ANCHORS.alSalehMosque.lon,
+    SANAA_GPS_ANCHORS.alSalehMosque.elevationM,
+  );
+  const bab = projectLatLonToMeters(
+    SANAA_GPS_ANCHORS.babAlYemen.lat,
+    SANAA_GPS_ANCHORS.babAlYemen.lon,
+    SANAA_GPS_ANCHORS.babAlYemen.elevationM,
+  );
+  assert.ok(mosque.z > bab.z, 'Al-Saleh Mosque must lie south (+Z) of Bab Al-Yemen');
+  assert.ok(mosque.x < bab.x, 'Al-Saleh Mosque must lie west (-X) of Bab Al-Yemen');
+
+  // Verify exact shared coordinates at every branch intersection seam
+  const main = SANAA_2076.controlPoints;
+  const br1 = SANAA_2076.branches![0].controlPoints;
+  const br2 = SANAA_2076.branches![1].controlPoints;
+  const findNearestDist = (pts: typeof main, target: typeof main[0]) =>
+    Math.min(...pts.map((p) => Math.hypot(p.x - target.x, p.z - target.z)));
+
+  assert.equal(findNearestDist(main, br1[0]), 0, 'Al-Sabeen branch start must touch Dar Salm on main spine');
+  assert.equal(findNearestDist(main, br1[br1.length - 1]), 0, 'Al-Zubairi end must rejoin main spine');
+  assert.equal(findNearestDist(br1, br2[0]), 0, 'Hadda start must touch Presidential Palace on Al-Sabeen branch');
+  assert.equal(findNearestDist(br1, br2[br2.length - 1]), 0, 'Hadda end must rejoin Al-Ruwaishan on Al-Sabeen branch');
+
+  // Compass bearing conversion
+  assert.equal(headingRadToCompass(0), 'N');
+  assert.equal(headingRadToCompass(Math.PI / 2), 'W');
+  assert.equal(headingRadToCompass(-Math.PI / 2), 'E');
+  assert.ok(net.mainLengthApprox > 2000, 'Projected Taiz St corridor should span >2km at 1:4 scale');
+});
+
+test('freeDrivePhysics produces stronger real slip angle under handbrake and wet asphalt', async () => {
+  const THREE = await import('three');
+  const {
+    buildRoadNetworkIndex,
+    createInitialFreeDriveState,
+    projectToRoadNetwork,
+    stepFreeDrivePhysics,
+  } = await import('./freeDrivePhysics');
+
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0, -200),
+    new THREE.Vector3(0, 0, -400),
+  ]);
+  const net = buildRoadNetworkIndex(curve, () => 26, [], [{ x: 0, y: 0, z: -200, radius: 28 }]);
+  const coupe = VEHICLES.find((v) => v.id === 'shibam-gt')!;
+
+  const dryNormal = createInitialFreeDriveState(0, 0, -40, 0);
+  dryNormal.speed = 38;
+  dryNormal.velZ = -38;
+  const hbDrift = createInitialFreeDriveState(0, 0, -40, 0);
+  hbDrift.speed = 38;
+  hbDrift.velZ = -38;
+  const wetDrift = createInitialFreeDriveState(0, 0, -40, 0);
+  wetDrift.speed = 38;
+  wetDrift.velZ = -38;
+
+  for (let i = 0; i < 18; i++) {
+    stepFreeDrivePhysics(dryNormal, { throttle: true, brake: false, left: false, right: true, nitro: false }, coupe, net, [], 0.02, 350, false);
+    stepFreeDrivePhysics(hbDrift, { throttle: true, brake: false, left: false, right: true, nitro: false, handbrake: true }, coupe, net, [], 0.02, 350, false);
+    stepFreeDrivePhysics(wetDrift, { throttle: true, brake: false, left: false, right: true, nitro: false, handbrake: true }, coupe, net, [], 0.02, 350, true);
+  }
+
+  assert.ok(Math.abs(hbDrift.slipAngle) > Math.abs(dryNormal.slipAngle), 'handbrake must increase real lateral slip angle');
+  assert.ok(hbDrift.driftIntensity > dryNormal.driftIntensity, 'handbrake must boost drift intensity');
+  assert.ok(wetDrift.driftIntensity >= hbDrift.driftIntensity * 0.9, 'wet road should sustain drift slip');
+
+  // Verify roundabout apron union containment allows crossing wide junction plaza smoothly
+  const out = {
+    roadId: '',
+    roadName: { ar: '', en: '' },
+    distanceMeters: 0,
+    lateralOffset: 0,
+    roadHalfWidth: 0,
+    groundY: 0,
+    tx: 0,
+    tz: -1,
+    closestX: 0,
+    closestZ: 0,
+    distFromCenter: 0,
+    insideUnion: false,
+  };
+  projectToRoadNetwork(net, 20, -200, out);
+  assert.equal(out.insideUnion, true, 'car inside circular roundabout apron must remain insideUnion');
+});
+
+test('Jabal Nuqum mountain circuit remains intact alongside Sanaa 2076', async () => {
+  const { NUQUM_CIRCUIT_2076 } = await import('../data/cities/nuqum2076');
+  assert.ok(NUQUM_CIRCUIT_2076.controlPoints.length >= 10);
+  assert.equal(NUQUM_CIRCUIT_2076.landmarks.length, 4);
+  assert.equal(NUQUM_CIRCUIT_2076.totalMeters, 1850);
+});

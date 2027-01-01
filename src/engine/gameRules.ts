@@ -34,6 +34,8 @@ export interface InputState {
   left: boolean;
   right: boolean;
   nitro: boolean;
+  /** Handbrake / Drift initiation button (Shift/B or touch Drift pad) */
+  handbrake?: boolean;
   /** Analog steering override from gyroscope or touch drag in [-1, 1] */
   analogSteer?: number;
 }

@@ -68,6 +68,10 @@ export interface RoadBranchConfig {
   exitJunctionMeter: number;
   /** Main-road meter where the branch rejoins (left guardrail opens here) */
   rejoinJunctionMeter: number;
+  /** Optional parent branch id when branching off another boulevard (e.g. Hadda off Al-Sabeen) */
+  parentBranchId?: string;
+  /** Optional junction plaza apron radius in meters */
+  junctionRadius?: number;
 }
 
 export interface ShopSignSpec {
@@ -239,6 +243,10 @@ export interface HudSnapshot {
   headingRad: number;
   currentRoadName: LocalizedText;
   isReversing: boolean;
+  isWetRoad?: boolean;
+  isHandbraking?: boolean;
+  slipAngleDeg?: number;
+  compassLabel?: string;
   racePos?: number;
   raceTotal?: number;
 }

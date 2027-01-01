@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import { JumpRampSpec, LocalizedText, RoadSurfaceType, VehicleSpec } from '../types/game';
 import { clamp, clampNitro, damp, InputState, StepResult } from './gameRules';
 
+export interface JunctionDisc {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
 export interface RoadSegmentSample {
   roadId: string;
   roadName: LocalizedText;
@@ -32,11 +39,13 @@ export interface RoadProjection {
   closestX: number;
   closestZ: number;
   distFromCenter: number;
+  insideUnion: boolean;
 }
 
 export interface RoadNetworkIndex {
   segments: RoadSegmentSample[];
   mainLength: number;
+  junctions: JunctionDisc[];
 }
 
 export interface BranchCurveInput {
@@ -52,7 +61,15 @@ export interface FreeDriveState {
   worldZ: number;
   /** World yaw in radians: 0 faces North (-Z), +PI/2 faces West (-X), -PI/2 faces East (+X) */
   heading: number;
-  speed: number; // signed m/s: positive forward, negative reverse
+  /** World-space 2D velocity vector (m/s) enabling true lateral slip & inertia drifting */
+  velX: number;
+  velZ: number;
+  /** Signed forward speed along chassis heading (m/s) */
+  speed: number;
+  /** Lateral tire velocity along chassis right axis (m/s) */
+  lateralSpeed: number;
+  /** Tire slip angle between heading and velocity vector (radians) */
+  slipAngle: number;
   angularVelocity: number;
   distanceMeters: number;
   lateralOffset: number;
@@ -79,25 +96,26 @@ export interface FreeDriveState {
   driftIntensity: number;
   surfaceType: RoadSurfaceType;
   isReversing: boolean;
+  isHandbraking: boolean;
 }
 
 const _pA = new THREE.Vector3();
 const _pB = new THREE.Vector3();
 
 /**
- * Resolve realistic Sanaa 2076 district/street name along the main North-South spine.
+ * Resolve realistic Sanaa 2076 district/street name along the GPS-projected Taiz Street spine.
  */
 function getMainSpineStreetName(meter: number): LocalizedText {
-  if (meter < 320) {
+  if (meter < 200) {
     return { ar: 'شارع تعز الجنوبي · خط حزيز', en: 'South Taiz St · Hizyaz' };
   }
-  if (meter < 720) {
+  if (meter < 520) {
     return { ar: 'جولة دار سلم · مفرق السبعين وتعز', en: 'Dar Salm · Taiz & Al-Sabeen Split' };
   }
-  if (meter < 1360) {
-    return { ar: 'شارع تعز الأوسط · جولة الشميلة', en: 'Central Taiz St · Al-Shamayla' };
+  if (meter < 1580) {
+    return { ar: 'شارع تعز الأوسط · الشميلة وسقطرى', en: 'Central Taiz St · Al-Shamayla' };
   }
-  if (meter < 1920) {
+  if (meter < 2260) {
     return { ar: 'شارع تعز · جولة خولان والصافية', en: 'North Taiz St · Khawlan & Al-Safiyah' };
   }
   return { ar: 'ساحة باب اليمن · صنعاء القديمة', en: 'Bab Al-Yemen · Old Sanaa' };
@@ -108,34 +126,39 @@ function getBranchStreetName(roadId: string, normT: number, fallback: LocalizedT
     if (normT < 0.22) {
       return { ar: 'شارع الخمسين · التفرع الغربي', en: 'Al-Khamseen West Link' };
     }
-    if (normT < 0.48) {
+    if (normT < 0.36) {
+      return { ar: 'حي الأصبحي · السبعين الجنوبي', en: 'Al-Asbahi · South Al-Sabeen' };
+    }
+    if (normT < 0.57) {
       return { ar: 'ميدان السبعين · جامع الصالح', en: 'Al-Sabeen · Al-Saleh Mosque' };
     }
-    if (normT < 0.68) {
+    if (normT < 0.72) {
       return { ar: 'جولة المصباحي · تقاطع حدة', en: 'Al-Misbahi Roundabout' };
     }
-    if (normT < 0.83) {
+    if (normT < 0.85) {
       return { ar: 'جولة الرويشان · تقاطع الزبيري', en: 'Al-Ruwaishan Roundabout' };
     }
     return { ar: 'شارع الزبيري شرقاً ← باب اليمن', en: 'Al-Zubairi St East → Bab Al-Yemen' };
   }
   if (roadId === 'hadda-west-2076') {
+    if (normT < 0.3) return { ar: 'مفرق دار الرئاسة · حدة الجنوبي', en: 'Presidential Plaza · South Hadda' };
     return { ar: 'شارع وجولة حدة 2076', en: 'Hadda Boulevard 2076' };
   }
   return fallback;
 }
 
 /**
- * Build a fast spatial segment index covering the Main Sanaa Spine + all Geographic Branches.
+ * Build a fast spatial segment + junction plaza index covering Main Spine + Branches.
  */
 export function buildRoadNetworkIndex(
   mainCurve: THREE.CatmullRomCurve3,
   roadWidthAt: (meter: number) => number,
   branches: BranchCurveInput[],
+  junctions: JunctionDisc[] = [],
 ): RoadNetworkIndex {
   const segments: RoadSegmentSample[] = [];
   const mainLength = mainCurve.getLength();
-  const mainSteps = 220;
+  const mainSteps = 280;
 
   for (let i = 0; i < mainSteps; i++) {
     const t0 = i / mainSteps;
@@ -170,7 +193,7 @@ export function buildRoadNetworkIndex(
 
   for (const br of branches) {
     const brLen = br.curve.getLength();
-    const brSteps = 90;
+    const brSteps = 120;
     for (let i = 0; i < brSteps; i++) {
       const t0 = i / brSteps;
       const t1 = (i + 1) / brSteps;
@@ -200,12 +223,13 @@ export function buildRoadNetworkIndex(
     }
   }
 
-  return { segments, mainLength };
+  return { segments, mainLength, junctions };
 }
 
 /**
- * Project a 3D world position (x, z) onto the nearest road segment in the branching Sanaa network.
- * Evaluates normalized margin so intersections prefer whichever road actively contains the car.
+ * Project a 3D world position (x, z) onto the union of roads & circular junction plazas.
+ * Returns insideUnion=true whenever inside ANY road corridor OR ANY roundabout apron,
+ * eliminating invisible snagging at multi-road intersections like Dar Salm & Al-Ruwaishan!
  */
 export function projectToRoadNetwork(
   net: RoadNetworkIndex,
@@ -219,6 +243,7 @@ export function projectToRoadNetwork(
   let bestCx = 0;
   let bestCz = 0;
   let bestDist = Infinity;
+  let insideAnySegment = false;
 
   const segs = net.segments;
   for (let i = 0; i < segs.length; i++) {
@@ -231,8 +256,11 @@ export function projectToRoadNetwork(
     const dx = x - cx;
     const dz = z - cz;
     const d = Math.hypot(dx, dz);
-    // Prefer segments where car is strictly inside road width; break ties by smallest clearance margin
-    const overflow = Math.max(0, d - (s.halfWidth - 1.4));
+    const safeHalf = Math.max(3.2, s.halfWidth - 1.55);
+    if (d <= safeHalf) {
+      insideAnySegment = true;
+    }
+    const overflow = Math.max(0, d - safeHalf);
     const score = overflow > 0 ? 1000 + overflow : d / s.halfWidth;
     if (score < bestScore) {
       bestScore = score;
@@ -244,7 +272,17 @@ export function projectToRoadNetwork(
     }
   }
 
-  // Right vector in XZ for tangent (tx, tz) with up = (0,1,0): right = cross(tan, up) = (-tz, tx)
+  // Check circular roundabout & junction plaza aprons (smooth free-drive across split/rejoin mouths)
+  let insideJunction = false;
+  for (let j = 0; j < net.junctions.length; j++) {
+    const jz = net.junctions[j];
+    const dj = Math.hypot(x - jz.x, z - jz.z);
+    if (dj <= Math.max(6, jz.radius - 1.4)) {
+      insideJunction = true;
+      break;
+    }
+  }
+
   const rx = -bestSeg.tz;
   const rz = bestSeg.tx;
   const lateralOffset = (x - bestCx) * rx + (z - bestCz) * rz;
@@ -260,21 +298,31 @@ export function projectToRoadNetwork(
   out.closestX = bestCx;
   out.closestZ = bestCz;
   out.distFromCenter = bestDist;
+  out.insideUnion = insideAnySegment || insideJunction;
   return out;
 }
 
-export function createInitialFreeDriveState(startX = 0, startY = 0, startZ = 0, heading = 0): FreeDriveState {
+export function createInitialFreeDriveState(
+  startX = 0,
+  startY = 0,
+  startZ = 0,
+  heading = 0,
+): FreeDriveState {
   return {
     worldX: startX,
     worldY: startY,
     worldZ: startZ,
     heading,
+    velX: 0,
+    velZ: 0,
     speed: 0,
+    lateralSpeed: 0,
+    slipAngle: 0,
     angularVelocity: 0,
     distanceMeters: 0,
     lateralOffset: 0,
     currentRoadId: 'main',
-    currentRoadName: { ar: 'طريق حزيز الذكي', en: 'Hizyaz Smart Highway' },
+    currentRoadName: { ar: 'شارع تعز الجنوبي · خط حزيز', en: 'South Taiz St · Hizyaz' },
     verticalOffset: 0,
     verticalVelocity: 0,
     nitro: 60,
@@ -296,12 +344,13 @@ export function createInitialFreeDriveState(startX = 0, startY = 0, startZ = 0, 
     driftIntensity: 0,
     surfaceType: 'asphalt',
     isReversing: false,
+    isHandbraking: false,
   };
 }
 
 const _proj: RoadProjection = {
   roadId: 'main',
-  roadName: { ar: 'طريق حزيز الذكي', en: 'Hizyaz Smart Highway' },
+  roadName: { ar: 'شارع تعز الجنوبي · خط حزيز', en: 'South Taiz St · Hizyaz' },
   distanceMeters: 0,
   lateralOffset: 0,
   roadHalfWidth: 11,
@@ -311,11 +360,15 @@ const _proj: RoadProjection = {
   closestX: 0,
   closestZ: 0,
   distFromCenter: 0,
+  insideUnion: true,
 };
 
 /**
- * True 360-degree Free-Driving 3D Physics Stepper over a branching Sanaa 2076 road network.
- * Supports free steering across intersections, reverse gear, controlled drifting, ramps, and elastic road walls.
+ * 360-degree Sim-Cade 2D Velocity-Vector + Tire Slip-Angle Physics Stepper:
+ * - True world-space momentum (velX, velZ) decomposed into forward & lateral tire axes
+ * - Pacejka-inspired lateral friction with dry/wet/stone/shoulder grip coefficients
+ * - Handbrake / Drift button breaks rear grip smoothly with counter-steer stability assist
+ * - Seamless union containment across multi-corridor intersections & roundabout aprons
  */
 export function stepFreeDrivePhysics(
   state: FreeDriveState,
@@ -324,7 +377,7 @@ export function stepFreeDrivePhysics(
   net: RoadNetworkIndex,
   jumpRamps: JumpRampSpec[],
   dtRaw: number,
-  heritageStartMeter = 1960,
+  heritageStartMeter = 2320,
   isWetRoad = false,
 ): StepResult {
   const dt = clamp(dtRaw, 0.001, 0.05);
@@ -338,23 +391,41 @@ export function stepFreeDrivePhysics(
 
   const prevMainDist = state.currentRoadId === 'main' ? state.distanceMeters : -1;
 
-  // Project current position onto road network for surface & height
+  // Project onto road network for surface & height
   projectToRoadNetwork(net, state.worldX, state.worldZ, _proj);
   const surfaceType: RoadSurfaceType =
-    Math.abs(_proj.lateralOffset) > Math.max(2.5, _proj.roadHalfWidth - 2.8)
+    !_proj.insideUnion || Math.abs(_proj.lateralOffset) > Math.max(2.6, _proj.roadHalfWidth - 2.9)
       ? 'shoulder'
       : _proj.roadId === 'main' && _proj.distanceMeters >= heritageStartMeter
         ? 'heritage_stone'
         : 'asphalt';
   state.surfaceType = surfaceType;
 
-  const baseGrip = surfaceType === 'shoulder' ? 0.76 : surfaceType === 'heritage_stone' ? 0.92 : 1.0;
+  const baseGrip = surfaceType === 'shoulder' ? 0.74 : surfaceType === 'heritage_stone' ? 0.92 : 1.0;
   const surfaceGrip = isWetRoad ? baseGrip * 0.78 : baseGrip;
-  const surfaceDragBonus = surfaceType === 'shoulder' ? 2.2 : 0;
+  const surfaceDragBonus = surfaceType === 'shoulder' ? 2.4 : 0;
+  const handbrake = Boolean(input.handbrake) && !state.isAirborne;
+  state.isHandbraking = handbrake;
 
-  // Nitro logic (forward only)
-  const wantsNitro = input.nitro && state.nitro > 1 && !input.brake && state.speed >= -0.5;
-  state.nitroActive = wantsNitro && (input.throttle || state.speed > 5);
+  // Current heading basis (heading = 0 -> North (-Z): fwd = (-sin(h), -cos(h)), right = (cos(h), -sin(h)))
+  let fwdX = -Math.sin(state.heading);
+  let fwdZ = -Math.cos(state.heading);
+  let rightX = Math.cos(state.heading);
+  let rightZ = -Math.sin(state.heading);
+
+  // Sync velocity vector if caller mutated state.speed directly (e.g. collision damping or tests)
+  let vFwd = state.velX * fwdX + state.velZ * fwdZ;
+  let vLat = state.velX * rightX + state.velZ * rightZ;
+  if (Math.abs(state.speed - vFwd) > 0.35 && state.velX === 0 && state.velZ === 0) {
+    vFwd = state.speed;
+  } else if (Math.abs(state.speed - vFwd) > 1.2) {
+    // Preserve lateral velocity while honoring external longitudinal speed adjustment
+    vFwd = state.speed;
+  }
+
+  // Nitro logic (forward only, cancelled while braking or handbraking)
+  const wantsNitro = input.nitro && state.nitro > 1 && !input.brake && !handbrake && vFwd >= -0.5;
+  state.nitroActive = wantsNitro && (input.throttle || vFwd > 5);
   if (state.nitroActive) {
     state.nitro = clampNitro(state.nitro - spec.nitroDrainPerSec * dt, spec.maxNitro);
   } else {
@@ -363,12 +434,12 @@ export function stepFreeDrivePhysics(
 
   // Transmission & RPM
   const maxForwardSpeed = state.nitroActive ? spec.nitroMaxSpeedMs : spec.maxSpeedMs;
-  const maxReverseSpeed = 14.5; // ~52 km/h reverse
-  const prevSpeed = state.speed;
-  const absSpeed = Math.abs(state.speed);
+  const maxReverseSpeed = 15.0; // ~54 km/h reverse
+  const prevSpeed = vFwd;
+  const absSpeed = Math.abs(vFwd);
   const speedRatio = clamp(absSpeed / Math.max(1, spec.maxSpeedMs), 0, 1.35);
 
-  if (state.speed < -0.3) {
+  if (vFwd < -0.35) {
     state.isReversing = true;
     state.gear = 0;
     state.rpmRatio = clamp(0.18 + (absSpeed / maxReverseSpeed) * 0.72, 0.18, 0.92);
@@ -380,22 +451,22 @@ export function stepFreeDrivePhysics(
     } else {
       const scaled = clamp(speedRatio, 0, 1) * spec.gearCount;
       const targetGear = clamp(Math.floor(scaled) + 1, 1, spec.gearCount);
-      if (targetGear > state.gear && state.speed > 6) {
+      if (targetGear > state.gear && vFwd > 6) {
         state.gear = targetGear;
-        state.shiftTimer = 0.1;
+        state.shiftTimer = 0.095;
         upshifted = true;
       } else if (targetGear < state.gear) {
         state.gear = targetGear;
       }
       const gearMin = ((state.gear - 1) / spec.gearCount) * spec.maxSpeedMs;
       const gearMax = (state.gear / spec.gearCount) * spec.maxSpeedMs;
-      const inGearRatio = clamp((state.speed - gearMin) / Math.max(1, gearMax - gearMin), 0, 1);
+      const inGearRatio = clamp((vFwd - gearMin) / Math.max(1, gearMax - gearMin), 0, 1);
       const baseRpm = 0.24 + inGearRatio * 0.72 + (state.nitroActive ? 0.06 : 0);
       state.rpmRatio = damp(state.rpmRatio, state.shiftTimer > 0 ? baseRpm * 0.78 : clamp(baseRpm, 0.14, 1), 12, dt);
     }
   }
 
-  // Longitudinal acceleration, braking, and smooth Reverse engagement
+  // Longitudinal engine thrust, braking, handbrake drag & aero resistance
   const torqueBand =
     spec.gearCount <= 1
       ? 1.0 - 0.18 * clamp(speedRatio, 0, 1)
@@ -403,115 +474,172 @@ export function stepFreeDrivePhysics(
   const shiftCut = state.shiftTimer > 0 ? 0.58 : 1.0;
 
   if (state.nitroActive) {
-    state.speed += spec.nitroAccelerationMs2 * shiftCut * dt;
-  } else if (input.throttle) {
-    if (state.speed < 0) {
-      // Braking out of reverse cleanly
-      state.speed += spec.brakingMs2 * dt;
+    vFwd += spec.nitroAccelerationMs2 * shiftCut * dt;
+  } else if (input.throttle && !handbrake) {
+    if (vFwd < 0) {
+      vFwd += spec.brakingMs2 * dt;
     } else {
-      const accelRatio = 1 - Math.pow(clamp(state.speed / maxForwardSpeed, 0, 1), 1.65);
-      state.speed += spec.accelerationMs2 * torqueBand * shiftCut * (0.36 + 0.64 * accelRatio) * dt;
-      state.speed -= surfaceDragBonus * dt;
+      const accelRatio = 1 - Math.pow(clamp(vFwd / maxForwardSpeed, 0, 1), 1.65);
+      vFwd += spec.accelerationMs2 * torqueBand * shiftCut * (0.38 + 0.62 * accelRatio) * dt;
+      vFwd -= surfaceDragBonus * dt;
     }
   } else if (input.brake) {
-    if (state.speed > 0.6) {
-      state.speed -= spec.brakingMs2 * (0.85 + 0.15 * surfaceGrip) * dt;
-      if (state.speed < 0) state.speed = 0;
+    if (vFwd > 0.65) {
+      vFwd -= spec.brakingMs2 * (0.82 + 0.18 * surfaceGrip) * dt;
+      if (vFwd < 0) vFwd = 0;
     } else {
-      // Engage smooth reverse gear
-      state.speed -= 16.5 * dt;
+      vFwd -= 17.0 * dt;
     }
   } else {
-    // Natural rolling/aero drag toward 0
-    if (Math.abs(state.speed) < 0.25) {
-      state.speed = 0;
+    if (Math.abs(vFwd) < 0.22) {
+      vFwd = 0;
     } else {
-      const sign = Math.sign(state.speed);
-      const decel = (Math.abs(state.speed) * spec.dragCoeff + 3.2 + surfaceDragBonus) * dt;
-      state.speed = sign * Math.max(0, Math.abs(state.speed) - decel);
+      const sign = Math.sign(vFwd);
+      const decel = (Math.abs(vFwd) * spec.dragCoeff + 3.0 + surfaceDragBonus) * dt;
+      vFwd = sign * Math.max(0, Math.abs(vFwd) - decel);
     }
   }
-  state.speed = clamp(state.speed, -maxReverseSpeed, maxForwardSpeed);
 
-  const longAccel = (state.speed - prevSpeed) / dt;
+  if (handbrake && vFwd > 0.5) {
+    // Handbrake gently scrubs forward speed while keeping enough momentum to hold long drifts
+    vFwd = Math.max(0, vFwd - (10.5 + 0.22 * vFwd) * dt);
+  }
+  vFwd = clamp(vFwd, -maxReverseSpeed, maxForwardSpeed);
+
+  const longAccel = (vFwd - prevSpeed) / dt;
   state.weightTransfer = damp(state.weightTransfer, clamp(longAccel / 22, -1, 1), 8.5, dt);
 
   // Steering input (-1 left, +1 right)
   let steerInput = 0;
-  if (typeof input.analogSteer === 'number' && Math.abs(input.analogSteer) > 0.04) {
+  if (typeof input.analogSteer === 'number' && Math.abs(input.analogSteer) > 0.03) {
     steerInput = clamp(input.analogSteer, -1, 1);
   } else {
     if (input.left) steerInput -= 1;
     if (input.right) steerInput += 1;
   }
 
-  // Snappy 360-degree Ackermann Steering (instant turn-in bite + agile highway & roundabout handling)
-  const effectiveAbsSpeed = Math.abs(state.speed);
-  const lowSpeedCurve = clamp(effectiveAbsSpeed / 2.8, 0, 1);
-  const highSpeedStability = 1.0 / (1.0 + effectiveAbsSpeed * 0.0085);
-  const reverseSign = state.speed < -0.1 ? -1 : 1;
-  const maxYawRate = (2.65 + (spec.steerRate - 6.8) * 0.14) * surfaceGrip * (state.isAirborne ? 0.35 : 1.0);
-  // Left steer (-1) increases heading (+yaw CCW in Three.js Y-up), right steer (+1) decreases heading
-  const targetYawRate = -steerInput * reverseSign * maxYawRate * lowSpeedCurve * highSpeedStability;
-  state.angularVelocity = damp(state.angularVelocity, targetYawRate, 19.5, dt);
-  state.heading += state.angularVelocity * dt;
+  // Speed-sensitive Ackermann yaw authority + handbrake drift oversteer
+  const effectiveAbsSpeed = Math.abs(vFwd);
+  const lowSpeedCurve = clamp(effectiveAbsSpeed / 2.6, 0, 1);
+  const highSpeedStability = 1.0 / (1.0 + effectiveAbsSpeed * 0.011);
+  const reverseSign = vFwd < -0.1 ? -1 : 1;
+  const frontLoadBoost = 1 + clamp(-state.weightTransfer, 0, 1) * 0.14;
+  const hbYawBoost = handbrake && Math.abs(steerInput) > 0.1 ? 1.38 + spec.driftFactor * 0.25 : 1.0;
+  const maxYawRate =
+    (2.55 + (spec.steerRate - 6.8) * 0.15) *
+    Math.min(1.08, surfaceGrip * frontLoadBoost) *
+    hbYawBoost *
+    (state.isAirborne ? 0.32 : 1.0);
 
-  // Keep heading wrapped cleanly in [-PI, PI]
+  const targetYawRate = -steerInput * reverseSign * maxYawRate * lowSpeedCurve * highSpeedStability;
+  const yawResponse = handbrake ? 15.5 : 18.0;
+  state.angularVelocity = damp(state.angularVelocity, targetYawRate, yawResponse, dt);
+  state.heading += state.angularVelocity * dt;
   if (state.heading > Math.PI) state.heading -= Math.PI * 2;
   if (state.heading < -Math.PI) state.heading += Math.PI * 2;
 
-  // Drift intensity & visual slip angle
-  const speedForDrift = clamp((effectiveAbsSpeed - 16) / 28, 0, 1);
-  const brakeKick = input.brake && Math.abs(steerInput) > 0.25 && state.speed > 12 ? 0.42 : 0;
+  // Update chassis basis vectors after yaw step
+  fwdX = -Math.sin(state.heading);
+  fwdZ = -Math.cos(state.heading);
+  rightX = Math.cos(state.heading);
+  rightZ = -Math.sin(state.heading);
+
+  // Decompose previous world velocity onto NEW heading so turning generates real lateral slip!
+  const prevWorldVx = vFwd * Math.sin(-state.heading + state.angularVelocity * dt) + vLat * Math.cos(state.heading - state.angularVelocity * dt);
+  const prevWorldVz = -vFwd * Math.cos(-state.heading + state.angularVelocity * dt) - vLat * Math.sin(state.heading - state.angularVelocity * dt);
+  // Compute clean rotated components using angle delta directly (exact 2D rotation)
+  const cosD = Math.cos(state.angularVelocity * dt);
+  const sinD = Math.sin(state.angularVelocity * dt);
+  void prevWorldVx;
+  void prevWorldVz;
+  // As chassis rotates CCW by +dYaw, velocity vector rotates CW in local frame:
+  // vFwd' = vFwd*cos - vLat*sin, vLat' = vFwd*sin + vLat*cos
+  const rotatedFwd = vFwd * cosD - vLat * sinD;
+  const rotatedLat = vFwd * sinD + vLat * cosD;
+  vFwd = rotatedFwd;
+  vLat = rotatedLat;
+
+  // Pacejka-inspired lateral tire friction (strong normal grip; loose controllable slide on handbrake/wet/coupe)
+  const gripBase = spec.gripCoeff * surfaceGrip * frontLoadBoost;
+  const lateralDecay = handbrake
+    ? 2.1 + gripBase * 0.9 // rear breaks loose smoothly into dramatic drift
+    : state.isAirborne
+      ? 0.6
+      : (7.8 - spec.driftFactor * 2.1) * gripBase;
+  vLat = damp(vLat, 0, Math.max(1.4, lateralDecay), dt);
+
+  // Counter-steer stability assist so mobile players hold hero drifts without spinning out
+  const maxSlipSpeed = Math.max(3.5, effectiveAbsSpeed * (handbrake ? 0.62 : 0.42));
+  vLat = clamp(vLat, -maxSlipSpeed, maxSlipSpeed);
+
+  // Convert local (vFwd, vLat) back into world velocity
+  state.velX = fwdX * vFwd + rightX * vLat;
+  state.velZ = fwdZ * vFwd + rightZ * vLat;
+  state.speed = vFwd;
+  state.lateralSpeed = vLat;
+  state.slipAngle = effectiveAbsSpeed > 2 ? Math.atan2(vLat, Math.max(2, Math.abs(vFwd))) : 0;
+
+  // Compute physical drift intensity from real slip angle + handbrake/brake kick
+  const realSlipFactor = clamp(Math.abs(state.slipAngle) / 0.48, 0, 1);
+  const speedForDrift = clamp((effectiveAbsSpeed - 12) / 22, 0, 1);
+  const brakeSlideBonus = (handbrake || (input.brake && Math.abs(steerInput) > 0.25)) && effectiveAbsSpeed > 10 ? 0.35 : 0;
   const targetDrift = state.isAirborne
     ? 0
-    : clamp(
-        Math.abs(steerInput) * speedForDrift * (spec.driftFactor * 1.35 + brakeKick + (surfaceType === 'shoulder' ? 0.24 : 0)),
-        0,
-        1,
-      );
-  state.driftIntensity = damp(state.driftIntensity, targetDrift, 7.5, dt);
-  state.driftAngle = damp(state.driftAngle, -steerInput * state.driftIntensity * 0.24, 8.0, dt);
+    : clamp(realSlipFactor * speedForDrift * (1.1 + brakeSlideBonus + (isWetRoad ? 0.22 : 0)), 0, 1);
+  state.driftIntensity = damp(state.driftIntensity, targetDrift, 8.5, dt);
+  state.driftAngle = damp(state.driftAngle, clamp(-state.slipAngle * 0.42, -0.26, 0.26), 9.0, dt);
 
-  if (state.driftIntensity > 0.35 && !state.isAirborne && state.speed > 8) {
-    state.speed = Math.max(0, state.speed - state.driftIntensity * 2.0 * dt);
+  if (state.driftIntensity > 0.38 && !state.isAirborne && vFwd > 8 && !handbrake) {
+    state.velX *= 1 - state.driftIntensity * 0.045 * dt;
+    state.velZ *= 1 - state.driftIntensity * 0.045 * dt;
   }
 
-  // Advance world position along heading vector (heading = 0 -> forward is -Z: (-sin(h), -cos(h)))
-  const fwdX = -Math.sin(state.heading);
-  const fwdZ = -Math.cos(state.heading);
-  state.worldX += fwdX * state.speed * dt;
-  state.worldZ += fwdZ * state.speed * dt;
+  // Integrate world position
+  state.worldX += state.velX * dt;
+  state.worldZ += state.velZ * dt;
 
-  // Re-project onto road network & enforce smooth elastic containment outside road edges
+  // Intersection-aware union containment: ONLY clamp if outside ALL road segments AND ALL roundabout plazas!
   projectToRoadNetwork(net, state.worldX, state.worldZ, _proj);
   const safeEdge = Math.max(3.2, _proj.roadHalfWidth - 1.55);
 
-  if (_proj.distFromCenter > safeEdge) {
+  if (!_proj.insideUnion && _proj.distFromCenter > safeEdge) {
     const outX = state.worldX - _proj.closestX;
     const outZ = state.worldZ - _proj.closestZ;
     const invD = 1 / Math.max(0.001, _proj.distFromCenter);
     const nx = outX * invD;
     const nz = outZ * invD;
 
-    // Push cleanly back inside road edge
     state.worldX = _proj.closestX + nx * safeEdge;
     state.worldZ = _proj.closestZ + nz * safeEdge;
 
-    // Gently deflect heading along road tangent if hitting guardrail at speed
-    const impactSpeed = (fwdX * nx + fwdZ * nz) * state.speed;
-    if (impactSpeed > 4.5) {
-      bouncedGuardrail = true;
-      state.speed *= 0.88;
+    // Reflect outward velocity component cleanly along guardrail
+    const vOut = state.velX * nx + state.velZ * nz;
+    if (vOut > 0) {
+      state.velX -= nx * vOut * 1.32;
+      state.velZ -= nz * vOut * 1.32;
+      if (vOut > 4.2) {
+        bouncedGuardrail = true;
+        state.velX *= 0.88;
+        state.velZ *= 0.88;
+      }
+      state.speed = state.velX * fwdX + state.velZ * fwdZ;
+      state.lateralSpeed = state.velX * rightX + state.velZ * rightZ;
     }
-    // Re-project after clamping
     projectToRoadNetwork(net, state.worldX, state.worldZ, _proj);
   }
 
-  // Prevent driving behind Meter 0 start gate apron
-  if (_proj.roadId === 'main' && _proj.distanceMeters < 1.5 && state.worldZ > 8) {
-    state.worldZ = 8;
-    if (state.speed < 0) state.speed = 0;
+  // Prevent driving behind Meter 0 start gate apron (along road's start segment)
+  if (_proj.roadId === 'main' && _proj.distanceMeters < 1.2) {
+    const backDot = (state.worldX - _proj.closestX) * _proj.tx + (state.worldZ - _proj.closestZ) * _proj.tz;
+    if (backDot < -6) {
+      state.worldX += _proj.tx * (-6 - backDot);
+      state.worldZ += _proj.tz * (-6 - backDot);
+      if (state.speed < 0) {
+        state.speed = 0;
+        state.velX = 0;
+        state.velZ = 0;
+      }
+    }
   }
 
   state.currentRoadId = _proj.roadId;
@@ -576,9 +704,10 @@ export function stepFreeDrivePhysics(
   }
 
   // Responsive visual suspension (front wheel steer, body roll, pitch, chassis bounce)
-  state.steeringAngle = damp(state.steeringAngle, -steerInput * 0.44, 12, dt);
+  state.steeringAngle = damp(state.steeringAngle, -steerInput * 0.46, 13, dt);
 
-  const targetRoll = -steerInput * clamp(effectiveAbsSpeed / 24, 0, 1) * 0.115 * (1 + state.driftIntensity * 0.25);
+  const latLoad = clamp(state.lateralSpeed / Math.max(1, spec.lateralMaxSpeed), -1.2, 1.2);
+  const targetRoll = -(0.52 * steerInput * clamp(effectiveAbsSpeed / 24, 0, 1) + 0.48 * latLoad) * 0.12 * (1 + state.driftIntensity * 0.22);
   const rollSpring = (targetRoll - state.rollAngle) * 58 - state.rollVel * 9.5;
   state.rollVel += rollSpring * dt;
   state.rollAngle = clamp(state.rollAngle + state.rollVel * dt, -0.18, 0.18);
@@ -587,8 +716,8 @@ export function stepFreeDrivePhysics(
     ? clamp(state.verticalVelocity * 0.025, -0.22, 0.28)
     : state.nitroActive
       ? 0.072
-      : input.brake && state.speed > 2
-        ? -0.082
+      : (input.brake || handbrake) && state.speed > 2
+        ? -0.078
         : state.weightTransfer * 0.048;
   const pitchSpring = (targetPitch - state.pitchAngle) * 52 - state.pitchVel * 9.0;
   state.pitchVel += pitchSpring * dt;

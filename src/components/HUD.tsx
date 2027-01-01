@@ -44,7 +44,7 @@ interface HUDProps {
   onToggleFullscreen: () => void;
   onToggleMute: () => void;
   onPause: () => void;
-  onControlChange: (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro', active: boolean) => void;
+  onControlChange: (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro' | 'handbrake', active: boolean) => void;
   onAnalogSteer: (steer: number) => void;
 }
 
@@ -71,7 +71,7 @@ export const HUD: React.FC<HUDProps> = ({
     typeof window !== 'undefined' &&
     (isNativeAndroid() || window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
 
-  const bindPress = (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro') => ({
+  const bindPress = (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro' | 'handbrake') => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
       try {
@@ -312,6 +312,7 @@ export const HUD: React.FC<HUDProps> = ({
               currentRoadName={snapshot.currentRoadName}
               discoveredIds={snapshot.discoveredIds}
               language={language}
+              isWetRoad={Boolean(snapshot.isWetRoad)}
             />
 
             {snapshot.activeBanner && (
@@ -436,6 +437,12 @@ export const HUD: React.FC<HUDProps> = ({
                     <span className="font-numeral">{snapshot.orbsCollected}</span>
                   </span>
                 </div>
+                {snapshot.isWetRoad && (
+                  <div className="mt-1 flex items-center gap-1 rounded-full bg-cyan-950/80 border border-cyan-400/45 px-2 py-0.5 text-[8.5px] font-bold text-cyan-200 leading-none whitespace-nowrap">
+                    <CloudRain className="h-2.5 w-2.5 shrink-0" />
+                    <span>{t.wetGrip}</span>
+                  </div>
+                )}
               </div>
             );
           })()}
@@ -470,7 +477,7 @@ export const HUD: React.FC<HUDProps> = ({
       {/* ERGONOMIC BOTTOM CONTROLS (Always fixed LTR positions: Steering Bottom-Left, Pedals Bottom-Right) */}
       <div
         dir="ltr"
-        className={`pointer-events-none flex items-end justify-between gap-3 w-full pb-1.5 shrink-0 ${showTouchControls ? "" : "lg:hidden"}`}
+        className={`pointer-events-none flex items-end justify-between gap-2 w-full pb-1.5 shrink-0 ${showTouchControls ? "" : "lg:hidden"}`}
       >
         {/* BOTTOM-LEFT: Arrows OR Steering Wheel OR COMPLETELY HIDDEN in Gyroscope mode */}
         <div className="pointer-events-auto flex items-end shrink-0">
@@ -510,13 +517,26 @@ export const HUD: React.FC<HUDProps> = ({
           {/* controlMode === 'gyro': intentionally EMPTY so left side is 100% clear! */}
         </div>
 
-        {/* BOTTOM-RIGHT: Nitro + Brake + Gas (Gas hides softly if autoAccelerate is on, or stays clickable) */}
+        {/* BOTTOM-RIGHT: Drift/Handbrake + Nitro + Brake + Gas */}
         <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            aria-label={t.driftBtn}
+            {...bindPress('handbrake')}
+            className="touch-control-pad flex h-[50px] min-w-[48px] px-1.5 py-1 sm:h-14 sm:min-w-[56px] [@media(max-height:500px)]:h-[48px] [@media(max-height:500px)]:min-w-[48px] items-center justify-center rounded-2xl text-[10px] font-extrabold leading-tight whitespace-nowrap text-amber-200 active:bg-amber-500 active:text-[#0e1016]"
+            style={{
+              backgroundColor: snapshot.isHandbraking ? 'rgba(245, 158, 11, 0.85)' : 'rgba(14, 16, 22, 0.8)',
+              border: '1px solid rgba(245, 158, 11, 0.5)',
+              color: snapshot.isHandbraking ? '#0e1016' : '#fde68a',
+            }}
+          >
+            {t.driftBtn}
+          </button>
           <button
             type="button"
             aria-label={t.nitroBtn}
             {...bindPress('nitro')}
-            className="touch-control-pad flex h-[54px] min-w-[54px] px-1.5 py-1 sm:h-14 sm:min-w-[58px] [@media(max-height:500px)]:h-[52px] [@media(max-height:500px)]:min-w-[52px] flex-col items-center justify-center rounded-2xl bg-cyan-500/92 text-[#0e1016] font-extrabold active:bg-cyan-300 shadow-lg"
+            className="touch-control-pad flex h-[54px] min-w-[52px] px-1.5 py-1 sm:h-14 sm:min-w-[58px] [@media(max-height:500px)]:h-[52px] [@media(max-height:500px)]:min-w-[50px] flex-col items-center justify-center rounded-2xl bg-cyan-500/92 text-[#0e1016] font-extrabold active:bg-cyan-300 shadow-lg"
           >
             <Zap className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
             <span className="text-[10px] leading-tight whitespace-nowrap mt-0.5">{t.nitroBtn}</span>
@@ -525,7 +545,7 @@ export const HUD: React.FC<HUDProps> = ({
             type="button"
             aria-label={t.brake}
             {...bindPress('brake')}
-            className="touch-control-pad flex h-[54px] min-w-[54px] px-1.5 sm:h-14 sm:min-w-[58px] [@media(max-height:500px)]:h-[52px] [@media(max-height:500px)]:min-w-[52px] items-center justify-center rounded-2xl text-[11px] font-bold leading-tight whitespace-nowrap text-rose-300 active:bg-rose-500 active:text-white"
+            className="touch-control-pad flex h-[54px] min-w-[52px] px-1.5 sm:h-14 sm:min-w-[58px] [@media(max-height:500px)]:h-[52px] [@media(max-height:500px)]:min-w-[50px] items-center justify-center rounded-2xl text-[11px] font-bold leading-tight whitespace-nowrap text-rose-300 active:bg-rose-500 active:text-white"
             style={{
               backgroundColor: 'rgba(14, 16, 22, 0.8)',
               border: '1px solid rgba(244, 63, 94, 0.45)',
@@ -538,7 +558,7 @@ export const HUD: React.FC<HUDProps> = ({
               type="button"
               aria-label={t.gas}
               {...bindPress('throttle')}
-              className="touch-control-pad flex h-16 min-w-[58px] px-2 sm:h-20 sm:min-w-[66px] [@media(max-height:500px)]:h-[66px] [@media(max-height:500px)]:min-w-[58px] items-center justify-center rounded-2xl bg-amber-500/94 text-xs sm:text-sm font-extrabold leading-tight whitespace-nowrap text-[#0e1016] active:bg-amber-300 shadow-lg"
+              className="touch-control-pad flex h-16 min-w-[58px] px-2 sm:h-20 sm:min-w-[66px] [@media(max-height:500px)]:h-[64px] [@media(max-height:500px)]:min-w-[56px] items-center justify-center rounded-2xl bg-amber-500/94 text-xs sm:text-sm font-extrabold leading-tight whitespace-nowrap text-[#0e1016] active:bg-amber-300 shadow-lg"
             >
               {t.gas}
             </button>

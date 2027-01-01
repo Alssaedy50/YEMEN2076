@@ -124,11 +124,15 @@ export function getVehicleById(id: string): VehicleSpec {
   return VEHICLES.find((v) => v.id === id) ?? DEFAULT_VEHICLE;
 }
 
+import { buildProjectedSanaaNetwork } from './sanaaGeoProjection';
+
+const PROJECTED_SANAA = buildProjectedSanaaNetwork();
+
 /**
- * Level 1: Sanaa 2076 — Real Geographic Multi-Corridor Network (projected from real Sanaa GPS coordinates)
- * - Direct Main Axis (Taiz Street / شارع تعز): Straight North from Hizyaz -> Dar Salm -> Al-Shamayla -> Al-Safiyah/Khawlan -> Bab Al-Yemen (2,200m).
- * - Longer Western Corridor (Branch 1): Exits West at Dar Salm -> Al-Khamseen -> Al-Sabeen & Al-Saleh Mosque -> Al-Misbahi -> Al-Ruwaishan -> turns East on Al-Zubairi St -> rejoins Bab Al-Yemen (~3,050m).
- * - Far-West Commercial Loop (Branch 2): Exits West from Al-Sabeen -> Hadda Street & Plaza -> rejoins Al-Ruwaishan / Al-Zubairi.
+ * Level 1: Sanaa 2076 — Real Geographic Multi-Corridor Network
+ * Projected from verified OpenStreetMap / Mapcarta / Wikidata GPS coordinates
+ * at exact 1:4 isometric tangent-plane scale (preserving real compass bearings,
+ * turn angles, relative spacing, and authentic 2318m -> 2250m elevation slope).
  */
 export const SANAA_2076: CityConfig = {
   id: 'sanaa-2076',
@@ -139,33 +143,15 @@ export const SANAA_2076: CityConfig = {
     en: 'Sanaa 2076',
   },
   tagline: {
-    ar: 'شارع تعز المستقيم + شبكة السبعين والمصباحي والزبيري',
-    en: 'Taiz St Direct + Al-Sabeen / Misbahi / Zubairi Network',
+    ar: 'محاكاة جغرافية لشارع تعز · السبعين · المصباحي · حدة · الزبيري',
+    en: 'GPS-Projected Taiz St · Al-Sabeen · Misbahi · Hadda · Zubairi',
   },
-  totalMeters: 2200,
+  totalMeters: 2573,
   baseRoadWidth: 22,
   laneCount: 4,
-  targetTimeSeconds: 65,
-  parSpeedKmh: 122,
-  controlPoints: [
-    // Meter 0: Hizyaz Smart Gate — Taiz Street South (straight North / -Z)
-    { x: 0, y: 0, z: 0, widthMultiplier: 1.2 },
-    { x: -1, y: 0, z: -220, widthMultiplier: 1.05 },
-    // Meter 450: Dar Salm Roundabout (West junction opens to Al-Khamseen / Al-Sabeen)
-    { x: -4, y: 0.8, z: -450, widthMultiplier: 1.45 },
-    { x: -6, y: 0.6, z: -750, widthMultiplier: 1.05 },
-    // Meter 1050: Al-Shamayla Roundabout — Central Taiz Street (straight North)
-    { x: -8, y: 0.2, z: -1050, widthMultiplier: 1.35 },
-    { x: -9, y: 0, z: -1340, widthMultiplier: 1.05 },
-    // Meter 1620: Khawlan / Al-Safiyah Roundabout — North Taiz Street
-    { x: -10, y: 0.3, z: -1620, widthMultiplier: 1.4 },
-    { x: -6, y: 0.4, z: -1860, widthMultiplier: 1.1 },
-    // Meter 2020: Al-Zubairi East Rejoin Junction (West corridor merges back before Bab Al-Yemen)
-    { x: -4, y: 0.5, z: -2020, widthMultiplier: 1.3 },
-    // Meter 2200: Bab Al-Yemen & Old Sanaa Heritage Finish (direct end of Taiz Street)
-    { x: 0, y: 0.5, z: -2200, widthMultiplier: 1.45 },
-    { x: 0, y: 0.5, z: -2320, widthMultiplier: 1.45 },
-  ],
+  targetTimeSeconds: 72,
+  parSpeedKmh: 129,
+  controlPoints: PROJECTED_SANAA.mainControlPoints,
   branches: [
     {
       id: 'sabeen-misbahi-zubairi',
@@ -175,29 +161,10 @@ export const SANAA_2076: CityConfig = {
       },
       roadWidth: 20,
       accentColor: '#10b981',
-      exitJunctionMeter: 450,
-      rejoinJunctionMeter: 2020,
-      controlPoints: [
-        // Exits West from Dar Salm Roundabout (450m)
-        { x: -4, y: 0.8, z: -450 },
-        // Al-Khamseen Street heading West-Northwest
-        { x: -95, y: 0.7, z: -495 },
-        { x: -185, y: 0.5, z: -630 },
-        // Al-Sabeen Square & Al-Saleh Mosque (West of Taiz St)
-        { x: -245, y: 0.3, z: -860 },
-        { x: -255, y: 0.2, z: -1080 },
-        // Heading Northwest to Al-Misbahi Roundabout
-        { x: -330, y: 0.4, z: -1240 },
-        { x: -355, y: 0.5, z: -1360 },
-        // Heading North to Al-Ruwaishan Roundabout
-        { x: -350, y: 0.5, z: -1580 },
-        { x: -310, y: 0.5, z: -1760 },
-        // Turning EAST along Al-Zubairi Street toward Bab Al-Yemen
-        { x: -225, y: 0.5, z: -1895 },
-        { x: -115, y: 0.5, z: -1975 },
-        // Seamless rejoin onto Taiz Street just before Bab Al-Yemen (2020m)
-        { x: -4, y: 0.5, z: -2020 },
-      ],
+      exitJunctionMeter: 269,
+      rejoinJunctionMeter: 2380,
+      junctionRadius: 28,
+      controlPoints: PROJECTED_SANAA.sabeenBranchPoints,
     },
     {
       id: 'hadda-west-2076',
@@ -207,19 +174,11 @@ export const SANAA_2076: CityConfig = {
       },
       roadWidth: 18,
       accentColor: '#38bdf8',
-      exitJunctionMeter: 450,
-      rejoinJunctionMeter: 2020,
-      controlPoints: [
-        // Branches West from Al-Sabeen Square
-        { x: -255, y: 0.2, z: -1080 },
-        { x: -375, y: 0.4, z: -1140 },
-        // Hadda Commercial & Diplomatic Plaza (Far West)
-        { x: -465, y: 0.6, z: -1280 },
-        { x: -455, y: 0.6, z: -1520 },
-        // Curves Northeast to meet Al-Ruwaishan Roundabout & Al-Zubairi St
-        { x: -385, y: 0.5, z: -1685 },
-        { x: -310, y: 0.5, z: -1760 },
-      ],
+      parentBranchId: 'sabeen-misbahi-zubairi',
+      exitJunctionMeter: 1120,
+      rejoinJunctionMeter: 2200,
+      junctionRadius: 24,
+      controlPoints: PROJECTED_SANAA.haddaBranchPoints,
     },
   ],
   landmarks: [
@@ -232,11 +191,11 @@ export const SANAA_2076: CityConfig = {
         en: 'Hizyaz Gate · South Taiz St',
       },
       subtitle: {
-        ar: 'بداية شارع تعز المستقيم باتجاه باب اليمن',
-        en: 'Direct Taiz Street Arterial Northbound',
+        ar: 'مدخل شارع تعز الحقيقي باتجاه الشمال الغربي ← باب اليمن',
+        en: 'Authentic South Taiz Street NNW Arterial to Bab Al-Yemen',
       },
       accentColor: '#f59e0b',
-      triggerRadius: 55,
+      triggerRadius: 58,
       billboardText: {
         ar: 'مرحباً بكم في صنعاء 2076',
         en: 'Welcome to Sanaa 2076',
@@ -244,138 +203,153 @@ export const SANAA_2076: CityConfig = {
     },
     {
       id: 'dar-salm',
-      meter: 450,
+      meter: 269,
       type: 'roundabout',
       name: {
         ar: 'جولة دار سلم · مفرق السبعين وتعز',
         en: 'Dar Salm Roundabout',
       },
       subtitle: {
-        ar: 'مستقيم: شارع تعز ← باب اليمن · يسار: السبعين والمصباحي',
-        en: 'Straight: Taiz St → Bab Al-Yemen · Left: Al-Sabeen',
+        ar: 'مستقيم: شارع تعز ← الشميلة وباب اليمن · يسار: السبعين والمصباحي',
+        en: 'Straight: Taiz St → Bab Al-Yemen · Left: Al-Sabeen & Al-Saleh',
       },
       accentColor: '#06b6d4',
-      triggerRadius: 65,
-      roundaboutRadius: 22,
+      triggerRadius: 68,
+      roundaboutRadius: 26,
     },
     {
       id: 'al-shamayla',
-      meter: 1050,
+      meter: 1363,
       type: 'roundabout',
       name: {
-        ar: 'جولة الشميلة · شارع تعز الأوسط',
-        en: 'Al-Shamayla Roundabout · Taiz St',
+        ar: 'جولة الشميلة · تقاطع شارع سقطرى',
+        en: 'Al-Shamayla · Soqatra St Junction',
       },
       subtitle: {
-        ar: 'المحور المستقيم التجاري في قلب شارع تعز',
-        en: 'Direct Commercial Spine on Taiz Street',
+        ar: 'المحور التجاري الرئيسي على امتداد شارع تعز',
+        en: 'Central Commercial Spine on Taiz Street',
       },
       accentColor: '#f59e0b',
-      triggerRadius: 70,
-      roundaboutRadius: 20,
+      triggerRadius: 72,
+      roundaboutRadius: 24,
       hasMonorailStation: true,
     },
     {
       id: 'al-sabeen',
-      meter: 1080,
+      meter: 1480,
       type: 'corridor',
       name: {
         ar: 'ميدان السبعين وجامع الصالح',
         en: 'Al-Sabeen Square & Al-Saleh Mosque',
       },
       subtitle: {
-        ar: 'الممر الغربي · جامع الصالح والحديقة البيئية ومستشفى السبعين',
-        en: 'Western Corridor · Al-Saleh Mosque & Eco-Park',
+        ar: 'دار الرئاسة · جامع الصالح · مستشفى السبعين للأمومة والطفولة',
+        en: 'Presidential Palace · Al-Saleh Mosque · Maternal Hospital',
       },
       accentColor: '#10b981',
-      triggerRadius: 75,
+      triggerRadius: 85,
       hasHospital: true,
       hasEcoPark: true,
       branchId: 'sabeen-misbahi-zubairi',
-      worldPos: { x: -255, z: -1080 },
+      worldPos: {
+        x: PROJECTED_SANAA.anchors.alSaleh.x - 28,
+        z: PROJECTED_SANAA.anchors.alSaleh.z + 32,
+      },
     },
     {
       id: 'hadda-boulevard',
-      meter: 1280,
+      meter: 1620,
       type: 'hub',
       name: {
         ar: 'شارع وجولة حدة 2076',
         en: 'Hadda Boulevard 2076',
       },
       subtitle: {
-        ar: 'البوليفارد الغربي · الأبراج الزجاجية والحي الدبلوماسي',
-        en: 'Far-West Boulevard · Glass Towers & Diplomatic Plaza',
+        ar: 'المستشفى اليمني الألماني · الأبراج الزجاجية والحي الدبلوماسي',
+        en: 'Yemeni German Hospital · Glass Towers & Diplomatic Plaza',
       },
       accentColor: '#38bdf8',
-      triggerRadius: 65,
+      triggerRadius: 72,
       branchId: 'hadda-west-2076',
-      worldPos: { x: -465, z: -1280 },
+      worldPos: {
+        x: PROJECTED_SANAA.anchors.haddaGerman.x,
+        z: PROJECTED_SANAA.anchors.haddaGerman.z,
+      },
+      roundaboutRadius: 22,
     },
     {
       id: 'al-misbahi',
-      meter: 1360,
+      meter: 1850,
       type: 'hub',
       name: {
         ar: 'جولة المصباحي · تقاطع حدة والستين',
         en: 'Al-Misbahi Roundabout',
       },
       subtitle: {
-        ar: 'ملتقى شارع حدة والمصباحي على المسار الغربي',
-        en: 'Hadda & Al-Sabeen Western Interchange',
+        ar: 'ملتقى محور السبعين والمصباحي باتجاه الرويشان',
+        en: 'Al-Sabeen & Hadda Western Interchange',
       },
       accentColor: '#f97316',
-      triggerRadius: 70,
+      triggerRadius: 72,
       branchId: 'sabeen-misbahi-zubairi',
-      worldPos: { x: -355, z: -1360 },
+      worldPos: {
+        x: PROJECTED_SANAA.anchors.alMisbahiPt.x,
+        z: PROJECTED_SANAA.anchors.alMisbahiPt.z,
+      },
+      roundaboutRadius: 22,
     },
     {
       id: 'al-safiyah',
-      meter: 1620,
+      meter: 2060,
       type: 'roundabout',
       name: {
         ar: 'جولة خولان · تقاطع الصافية',
         en: 'Khawlan & Al-Safiyah Junction',
       },
       subtitle: {
-        ar: 'شارع تعز الشمالي · بوابة الدخول نحو صنعاء القديمة',
-        en: 'North Taiz St · Approach to Old Sanaa',
+        ar: 'شارع تعز الشمالي · بوابة الدخول نحو باب اليمن وصنعاء القديمة',
+        en: 'North Taiz St · Approach to Bab Al-Yemen & Old Sanaa',
       },
       accentColor: '#a855f7',
-      triggerRadius: 70,
+      triggerRadius: 72,
       hasJumpRamp: true,
-      roundaboutRadius: 20,
+      roundaboutRadius: 23,
     },
     {
       id: 'al-ruwaishan',
-      meter: 1760,
+      meter: 2220,
       type: 'roundabout',
       name: {
         ar: 'جولة الرويشان · بداية شارع الزبيري شرقاً',
         en: 'Al-Ruwaishan Roundabout · Al-Zubairi St',
       },
       subtitle: {
-        ar: 'الانعطاف شرقاً عبر شارع الزبيري باتجاه باب اليمن',
-        en: 'Turning East on Al-Zubairi St toward Bab Al-Yemen',
+        ar: 'الانعطاف شرقاً عبر شارع الزبيري مروراً بالتحرير نحو باب اليمن',
+        en: 'Turning East on Al-Zubairi St past Tahrir toward Bab Al-Yemen',
       },
       accentColor: '#22d3ee',
-      triggerRadius: 70,
+      triggerRadius: 74,
       branchId: 'sabeen-misbahi-zubairi',
-      worldPos: { x: -310, z: -1760 },
+      worldPos: {
+        x: PROJECTED_SANAA.anchors.alRuwaishanPt.x,
+        z: PROJECTED_SANAA.anchors.alRuwaishanPt.z,
+      },
+      roundaboutRadius: 24,
     },
     {
       id: 'bab-al-yemen',
-      meter: 2200,
+      meter: 2573,
       type: 'heritage_finish',
       name: {
         ar: 'ساحة باب اليمن وصنعاء القديمة',
         en: 'Bab Al-Yemen 2076',
       },
       subtitle: {
-        ar: 'نهاية شارع تعز والتقاء شارع الزبيري · عرض الدرونز الاحتفالي',
+        ar: 'التقاء شارع تعز والزبيري عند السور التاريخي · عرض الدرونز',
         en: 'Taiz St & Al-Zubairi Convergence · Heritage Finish',
       },
       accentColor: '#fbbf24',
-      triggerRadius: 75,
+      triggerRadius: 78,
     },
   ],
   shopSigns: [
@@ -418,9 +392,9 @@ export const SANAA_2076: CityConfig = {
   jumpRamps: [
     {
       id: 'safiyah-ramp',
-      meter: 1470,
+      meter: 1860,
       laneOffset: 4.5,
-      width: 6.2,
+      width: 6.4,
       length: 22,
       height: 3.1,
     },
@@ -429,9 +403,9 @@ export const SANAA_2076: CityConfig = {
     {
       side: 'east',
       name: { ar: 'جبل نقم', en: 'Jabal Nuqum' },
-      baseOffsetX: 128,
-      peakHeightMin: 46,
-      peakHeightMax: 118,
+      baseOffsetX: 165,
+      peakHeightMin: 52,
+      peakHeightMax: 126,
       ridgeColor: '#5c4134',
       solarArrays: true,
       windTurbines: true,
@@ -439,9 +413,9 @@ export const SANAA_2076: CityConfig = {
     {
       side: 'west',
       name: { ar: 'جبل عيبان', en: 'Jabal Ayban' },
-      baseOffsetX: -560,
-      peakHeightMin: 42,
-      peakHeightMax: 112,
+      baseOffsetX: -940,
+      peakHeightMin: 48,
+      peakHeightMax: 118,
       ridgeColor: '#4c3a39',
       solarArrays: true,
       windTurbines: true,
@@ -477,9 +451,9 @@ export const SANAA_2076: CityConfig = {
     ambientBoost: 0.22,
     emissiveScale: 1.2,
   },
-  trafficCount: 22,
-  orbCount: 38,
-  monorailRange: [640, 1420],
+  trafficCount: 24,
+  orbCount: 44,
+  monorailRange: [760, 1780],
   mapCoords: { x: 43, y: 36 },
 };
 

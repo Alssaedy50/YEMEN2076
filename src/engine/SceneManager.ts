@@ -42,6 +42,7 @@ import { TrafficAI } from './TrafficAI';
 import { buildPlayerSUV, BuiltPlayerVehicle } from './VehicleBuilder';
 import { LoadedGlbVehicle, tryLoadVehicleGlb } from './VehicleModelLoader';
 import { loadGhostReplay, saveGhostReplay } from '../utils/storage';
+import { headingRadToCompass } from '../data/cities/sanaaGeoProjection';
 import { ATMOSPHERE_PRESETS, LIGHTING_CONFIG, ResolvedAtmosphere } from './lightingConfig';
 
 export interface SceneManagerCallbacks {
@@ -149,8 +150,10 @@ export class SceneManager {
     left: false,
     right: false,
     nitro: false,
+    handbrake: false,
     analogSteer: 0,
   };
+  private camBankRoll = 0;
 
   private frameId = 0;
   private lastTimestamp = 0;
@@ -348,7 +351,19 @@ export class SceneManager {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.signGen = new CanvasSignGenerator(maxAniso);
     this.world = buildCityWorld(this.city, this.signGen, maxAniso);
-    this.roadNet = buildRoadNetworkIndex(this.world.curve, this.world.roadWidthAt, this.world.branches);
+    this.roadNet = buildRoadNetworkIndex(
+      this.world.curve,
+      this.world.roadWidthAt,
+      this.world.branches,
+      this.world.junctionZones,
+    );
+    const startHeading = Math.atan2(-this.world.startTangent.x, -this.world.startTangent.z);
+    this.vehicleState = createInitialFreeDriveState(
+      this.world.startPoint.x,
+      this.world.startPoint.y,
+      this.world.startPoint.z,
+      startHeading,
+    );
     this.scene.add(this.world.root);
 
     // Cinematic Selective Bloom post-processing pipeline (Medium/High GPU only)
@@ -692,19 +707,31 @@ export class SceneManager {
     Object.assign(this.input, partial);
   }
 
+  private createStartState(): FreeDriveState {
+    const startHeading = Math.atan2(-this.world.startTangent.x, -this.world.startTangent.z);
+    return createInitialFreeDriveState(
+      this.world.startPoint.x,
+      this.world.startPoint.y,
+      this.world.startPoint.z,
+      startHeading,
+    );
+  }
+
   public clearInput(): void {
     this.input.throttle = false;
     this.input.brake = false;
     this.input.left = false;
     this.input.right = false;
     this.input.nitro = false;
+    this.input.handbrake = false;
     this.input.analogSteer = 0;
   }
 
   public startRun(): void {
     this.state = 'playing';
-    this.vehicleState = createInitialFreeDriveState();
+    this.vehicleState = this.createStartState();
     this.vehicleState.nitro = clampNitro(65, this.vehicleSpec.maxNitro);
+    this.camBankRoll = 0;
     this.clearInput();
     this.runElapsed = 0;
     this.orbsCollected = 0;
@@ -759,7 +786,8 @@ export class SceneManager {
     this.state = 'title';
     this.sound.setEngineRunning(false);
     this.clearInput();
-    this.vehicleState = createInitialFreeDriveState();
+    this.vehicleState = this.createStartState();
+    this.camBankRoll = 0;
     this.activeBanner = null;
     this.bannerTimer = 0;
     this.damageFlash = 0;
@@ -1041,13 +1069,19 @@ export class SceneManager {
   }
 
   private snapTitleCamera(time: number): void {
-    // Slow cinematic hero orbit inside Hizyaz checkpoint plaza (never clips rear barrier at z=+26!)
-    const angle = Math.sin(time * 0.22) * 0.48;
+    // Slow cinematic hero orbit aligned strictly along startTangent inside Hizyaz checkpoint plaza
+    const sp = this.world.startPoint;
+    const st = this.world.startTangent;
+    _right.crossVectors(st, _up).normalize();
+    const angle = Math.sin(time * 0.22) * 0.44;
     const dist = this.camera.aspect < 1 ? 15.2 : 12.8;
     const height = this.camera.aspect < 1 ? 4.8 : 3.9 + Math.sin(time * 0.3) * 0.32;
-    this.camera.position.set(Math.sin(angle) * dist, height, Math.cos(angle) * dist - 0.6);
-    // Look smoothly past the vehicle toward Hizyaz Smart Gate arch
-    this.camera.lookAt(0, 3.6, -28);
+    this.camera.position
+      .copy(sp)
+      .addScaledVector(st, -Math.cos(angle) * dist + 0.6)
+      .addScaledVector(_right, Math.sin(angle) * dist);
+    this.camera.position.y += height;
+    this.camera.lookAt(sp.x + st.x * 28, sp.y + 3.6, sp.z + st.z * 28);
     const titleFov = this.getBaseFov() - 2;
     if (Math.abs(this.camera.fov - titleFov) > 0.1) {
       this.camera.fov = titleFov;
@@ -1298,7 +1332,7 @@ export class SceneManager {
         this.roadNet,
         this.city.jumpRamps,
         dt,
-        1960,
+        Math.max(0, this.city.totalMeters - 260),
         this.isWetRoad,
       );
 
@@ -1484,12 +1518,23 @@ export class SceneManager {
         }
       }
 
-      // Top speed & dynamic lighting shift (sunset -> neon twilight based on northward progress)
+      // Top speed & dynamic lighting shift (projected start -> finish axis works for any bearing!)
       const kmh = speedMsToKmh(Math.abs(this.vehicleState.speed));
       if (kmh > this.topSpeedKmh) this.topSpeedKmh = kmh;
+      const axisX = this.world.finishPoint.x - this.world.startPoint.x;
+      const axisZ = this.world.finishPoint.z - this.world.startPoint.z;
+      const axisLenSq = Math.max(1, axisX * axisX + axisZ * axisZ);
+      const axisProgressMeters = clamp(
+        (((this.vehicleState.worldX - this.world.startPoint.x) * axisX +
+          (this.vehicleState.worldZ - this.world.startPoint.z) * axisZ) /
+          axisLenSq) *
+          this.city.totalMeters,
+        0,
+        this.city.totalMeters,
+      );
       const northProgressMeters = onMainRoad
         ? this.vehicleState.distanceMeters
-        : clamp(-this.vehicleState.worldZ, 0, this.city.totalMeters);
+        : axisProgressMeters;
       const lightProgress = getLightingProgress(northProgressMeters, this.city.totalMeters);
       this.updateDynamicLighting(lightProgress);
 
@@ -1503,9 +1548,20 @@ export class SceneManager {
         this.isWetRoad,
       );
 
-      // Multi-mode 360-degree camera (Chase / Hood First-Person / Cinematic Wide)
+      // Multi-mode 360-degree camera with Velocity-Vector Drift Follow & Steer-Apex Look-Ahead
       const fwdX = -Math.sin(this.vehicleState.heading);
       const fwdZ = -Math.cos(this.vehicleState.heading);
+      const rightCamX = Math.cos(this.vehicleState.heading);
+      const rightCamZ = -Math.sin(this.vehicleState.heading);
+      const velMag = Math.hypot(this.vehicleState.velX, this.vehicleState.velZ);
+      const trailX =
+        velMag > 8
+          ? fwdX * 0.68 + (this.vehicleState.velX / velMag) * 0.32
+          : fwdX;
+      const trailZ =
+        velMag > 8
+          ? fwdZ * 0.68 + (this.vehicleState.velZ / velMag) * 0.32
+          : fwdZ;
       const isPortrait = this.camera.aspect < 1;
 
       if (this.cameraMode === 'hood') {
@@ -1522,11 +1578,11 @@ export class SceneManager {
         const camDist = this.vehicleState.nitroActive ? baseDist + 1.5 : baseDist;
 
         _camTarget.set(
-          this.vehicleState.worldX - fwdX * camDist,
+          this.vehicleState.worldX - trailX * camDist,
           this.vehicleState.worldY + baseHeight + this.vehicleState.verticalOffset * 0.65,
-          this.vehicleState.worldZ - fwdZ * camDist,
+          this.vehicleState.worldZ - trailZ * camDist,
         );
-        this.camera.position.lerp(_camTarget, 1 - Math.exp(-8.5 * dt));
+        this.camera.position.lerp(_camTarget, 1 - Math.exp(-8.8 * dt));
       }
 
       this.trauma = Math.max(0, this.trauma - dt * 1.9);
@@ -1539,12 +1595,26 @@ export class SceneManager {
       }
 
       const lookAhead = this.cameraMode === 'hood' ? 36 : this.cameraMode === 'wide' ? 28 : 22;
+      const apexSteerLead =
+        clamp(-this.vehicleState.steeringAngle * 2.2, -1, 1) *
+        clamp(kmh / 120, 0, 1) *
+        (this.cameraMode === 'hood' ? 1.8 : 3.4);
       _camLook.set(
-        this.vehicleState.worldX + fwdX * lookAhead,
+        this.vehicleState.worldX + trailX * lookAhead + rightCamX * apexSteerLead,
         this.vehicleState.worldY + (this.cameraMode === 'hood' ? 1.75 : 2.3) + this.vehicleState.verticalOffset * 0.5,
-        this.vehicleState.worldZ + fwdZ * lookAhead,
+        this.vehicleState.worldZ + trailZ * lookAhead + rightCamZ * apexSteerLead,
       );
       this.camera.lookAt(_camLook);
+
+      // Subtle dynamic corner banking roll so fast sweepers feel alive (never nauseating)
+      const targetBank =
+        this.cameraMode === 'hood'
+          ? clamp(this.vehicleState.steeringAngle * 0.025, -0.015, 0.015)
+          : clamp(this.vehicleState.steeringAngle * 0.065 * clamp(kmh / 100, 0, 1), -0.032, 0.032);
+      this.camBankRoll = damp(this.camBankRoll, targetBank, 7.5, dt);
+      if (Math.abs(this.camBankRoll) > 0.0005) {
+        this.camera.rotateZ(this.camBankRoll);
+      }
 
       const baseFov = this.getBaseFov();
       const targetFov = this.vehicleState.nitroActive
@@ -1695,10 +1765,21 @@ export class SceneManager {
   }
 
   private emitHud(): void {
+    const axisX = this.world.finishPoint.x - this.world.startPoint.x;
+    const axisZ = this.world.finishPoint.z - this.world.startPoint.z;
+    const axisLenSq = Math.max(1, axisX * axisX + axisZ * axisZ);
+    const axisProgress = clamp(
+      (((this.vehicleState.worldX - this.world.startPoint.x) * axisX +
+        (this.vehicleState.worldZ - this.world.startPoint.z) * axisZ) /
+        axisLenSq) *
+        this.city.totalMeters,
+      0,
+      this.city.totalMeters,
+    );
     const rawDist =
       this.vehicleState.currentRoadId === 'main'
         ? this.vehicleState.distanceMeters
-        : clamp(-this.vehicleState.worldZ, 0, this.city.totalMeters);
+        : axisProgress;
     const dist = Math.min(this.city.totalMeters, Math.max(0, rawDist));
     this.callbacks.onHudUpdate({
       speedKmh: speedMsToKmh(Math.abs(this.vehicleState.speed)),
@@ -1726,6 +1807,10 @@ export class SceneManager {
       headingRad: this.vehicleState.heading,
       currentRoadName: this.vehicleState.currentRoadName,
       isReversing: this.vehicleState.isReversing,
+      isWetRoad: this.isWetRoad,
+      isHandbraking: this.vehicleState.isHandbraking,
+      slipAngleDeg: Math.round((Math.abs(this.vehicleState.slipAngle) * 180) / Math.PI),
+      compassLabel: headingRadToCompass(this.vehicleState.heading),
       racePos: this.traffic.getRacePosition(dist).pos,
       raceTotal: this.traffic.getRacePosition(dist).total,
     });

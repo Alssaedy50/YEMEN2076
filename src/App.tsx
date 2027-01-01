@@ -55,7 +55,7 @@ const INITIAL_HUD: HudSnapshot = {
   worldX: 0,
   worldZ: 0,
   headingRad: 0,
-  currentRoadName: { ar: 'طريق حزيز الذكي', en: 'Hizyaz Smart Highway' },
+  currentRoadName: { ar: 'شارع تعز الجنوبي · خط حزيز', en: 'South Taiz St · Hizyaz' },
   isReversing: false,
 };
 
@@ -326,6 +326,12 @@ function GameShell() {
       if (code === 'KeyA' || code === 'ArrowLeft') sceneRef.current?.setInput({ left: true });
       if (code === 'KeyD' || code === 'ArrowRight') sceneRef.current?.setInput({ right: true });
       if (code === 'Space') sceneRef.current?.setInput({ nitro: true });
+      if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyB') {
+        sceneRef.current?.setInput({ handbrake: true });
+      }
+      if (code === 'KeyC' && !e.repeat) {
+        handleCycleCamera();
+      }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
@@ -335,6 +341,9 @@ function GameShell() {
       if (code === 'KeyA' || code === 'ArrowLeft') sceneRef.current?.setInput({ left: false });
       if (code === 'KeyD' || code === 'ArrowRight') sceneRef.current?.setInput({ right: false });
       if (code === 'Space') sceneRef.current?.setInput({ nitro: false });
+      if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyB') {
+        sceneRef.current?.setInput({ handbrake: false });
+      }
     };
 
     const clearAll = () => sceneRef.current?.clearInput();
@@ -349,7 +358,7 @@ function GameShell() {
       window.removeEventListener('blur', clearAll);
       document.removeEventListener('visibilitychange', clearAll);
     };
-  }, [handlePause, handleResume, handleStart, settingsOpen, garageOpen, updaterOpen]);
+  }, [handleCycleCamera, handlePause, handleResume, handleStart, settingsOpen, garageOpen, updaterOpen]);
 
   // Gyroscope steering when mode === 'gyro'
   useEffect(() => {
@@ -382,7 +391,7 @@ function GameShell() {
   }, [save.controlMode, gameState]);
 
   const handleTouchControl = useCallback(
-    (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro', active: boolean) => {
+    (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro' | 'handbrake', active: boolean) => {
       soundRef.current?.unlock();
       soundRef.current?.setPaused(false);
       sceneRef.current?.setInput({ [key]: active });
