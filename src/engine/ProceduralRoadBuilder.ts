@@ -2414,7 +2414,7 @@ export function buildCityWorld(
 
     // Monumental Al-Saleh Mosque 2076 (جامع الصالح 2076) on the east side of Al-Sabeen Corridor
     const mosqueMeter = 980;
-    const mNorm = clamp(mosqueMeter / curveLength, 0.05, 0.92);
+    const mNorm = Math.min(0.92, Math.max(0.05, mosqueMeter / curveLength));
     curve.getPointAt(mNorm, _pt);
     curve.getTangentAt(mNorm, _tan);
     _right.crossVectors(_tan, _up).normalize();
