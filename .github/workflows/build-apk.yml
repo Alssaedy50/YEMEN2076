@@ -58,11 +58,42 @@ jobs:
             process.stdout.write(list.join(' '));
           ")
           if [ -n "$NEEDED" ]; then
-            npm install --no-save --no-audit --no-fund --legacy-peer-deps $NEEDED
+            npm install --no-audit --no-fund --legacy-peer-deps $NEEDED
           fi
 
       - name: Initialize and sync Android project
         run: |
+          # TypeScript 7 removed ts.transpileModule, which breaks @capacitor/cli when loading capacitor.config.ts.
+          # Generate capacitor.config.json for the Capacitor CLI step and bypass capacitor.config.ts cleanly.
+          node <<'EOF'
+          const fs = require('fs');
+          const cfg = {
+            appId: 'com.yemen2076.futurehorizons',
+            appName: 'اليمن 2076',
+            webDir: 'dist',
+            android: {
+              allowMixedContent: true,
+              backgroundColor: '#0a0f1c',
+              captureInput: true,
+              webContentsDebuggingEnabled: false,
+            },
+            server: {
+              androidScheme: 'https',
+            },
+            plugins: {
+              SplashScreen: {
+                launchShowDuration: 1200,
+                backgroundColor: '#0a0f1c',
+                showSpinner: false,
+              },
+            },
+          };
+          fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2), 'utf8');
+          EOF
+          if [ -f capacitor.config.ts ]; then
+            mv capacitor.config.ts /tmp/capacitor.config.ts.bak
+          fi
+          trap 'if [ -f /tmp/capacitor.config.ts.bak ]; then mv /tmp/capacitor.config.ts.bak capacitor.config.ts; fi; rm -f capacitor.config.json' EXIT
           if [ ! -d android ]; then
             npx cap add android
           fi
