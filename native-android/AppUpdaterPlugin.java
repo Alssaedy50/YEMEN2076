@@ -70,6 +70,19 @@ public class AppUpdaterPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void clearPending(PluginCall call) {
+        String version = sanitizeVersion(call.getString("version", "latest"));
+        cancelRequested.set(true);
+        File part = getPartFile(version);
+        File apk = getApkFile(version);
+        if (part.exists()) part.delete();
+        if (apk.exists()) apk.delete();
+        JSObject ret = new JSObject();
+        ret.put("cleared", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void pauseDownload(PluginCall call) {
         cancelRequested.set(true);
         JSObject ret = new JSObject();
@@ -111,6 +124,7 @@ public class AppUpdaterPlugin extends Plugin {
         executor.execute(() -> {
             File partFile = getPartFile(version);
             File apkFile = getApkFile(version);
+            long knownTotalBytes = -1L;
             try {
                 // If already extracted, jump straight to install
                 if (apkFile.exists() && apkFile.length() > 100000) {
@@ -144,9 +158,11 @@ public class AppUpdaterPlugin extends Plugin {
                     conn = null;
                 } else {
                     conn.disconnect();
-                    emitProgress("paused", existingBytes, totalBytes, 0, "HTTP " + status);
+                    int pct = totalBytes > 0 ? (int) Math.min(99, (existingBytes * 100L) / totalBytes) : -1;
+                    emitProgress("paused", existingBytes, totalBytes, pct, "HTTP " + status);
                     return;
                 }
+                knownTotalBytes = totalBytes;
 
                 if (conn != null) {
                     long downloaded = existingBytes;
@@ -157,7 +173,8 @@ public class AppUpdaterPlugin extends Plugin {
                         int read;
                         while ((read = in.read(buffer)) != -1) {
                             if (cancelRequested.get()) {
-                                int pct = totalBytes > 0 ? (int) Math.min(99, (downloaded * 100L) / totalBytes) : 0;
+                                out.flush();
+                                int pct = totalBytes > 0 ? (int) Math.min(99, (downloaded * 100L) / totalBytes) : -1;
                                 emitProgress("paused", downloaded, totalBytes, pct, "");
                                 return;
                             }
@@ -204,7 +221,10 @@ public class AppUpdaterPlugin extends Plugin {
                 launchOrRequestPermission(apkFile);
             } catch (Exception e) {
                 long saved = partFile.exists() ? partFile.length() : 0L;
-                emitProgress("paused", saved, -1L, 0, e.getMessage() != null ? e.getMessage() : "Network error");
+                int pct = (knownTotalBytes > 0 && saved > 0)
+                    ? (int) Math.min(99, (saved * 100L) / knownTotalBytes)
+                    : -1;
+                emitProgress("paused", saved, knownTotalBytes, pct, e.getMessage() != null ? e.getMessage() : "Network error");
             } finally {
                 isRunning.set(false);
             }

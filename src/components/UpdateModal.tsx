@@ -6,7 +6,9 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { APP_VERSION } from '../config/version';
@@ -43,6 +45,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const [progress, setProgress] = useState<UpdaterProgressEvent | null>(null);
   const [pendingBytes, setPendingBytes] = useState(0);
   const [hasExtractedApk, setHasExtractedApk] = useState(false);
+  const [networkRestored, setNetworkRestored] = useState(false);
 
   const checkNow = useCallback(async () => {
     setChecking(true);
@@ -73,17 +76,22 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     if (!open) return;
     if (initialRelease) {
       setRelease(initialRelease);
-      const plugin = getNativeUpdater();
-      if (plugin && initialRelease.isNewer) {
-        void plugin.getPendingState({ version: initialRelease.version }).then((st) => {
-          setPendingBytes(st.downloadedBytes);
-          setHasExtractedApk(st.hasExtractedApk);
-        });
-      }
-    } else {
-      void checkNow();
     }
+    // Always fetch fresh release data from GitHub when opening the updater
+    void checkNow();
   }, [open, initialRelease, checkNow]);
+
+  // Detect internet reconnection while paused so the user knows they can resume immediately
+  useEffect(() => {
+    if (!open) return;
+    const onOnline = () => {
+      if (progress?.phase === 'paused' || pendingBytes > 0) {
+        setNetworkRestored(true);
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [open, progress?.phase, pendingBytes]);
 
   useEffect(() => {
     const plugin = getNativeUpdater();
@@ -91,7 +99,11 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     let handle: { remove: () => Promise<void> } | null = null;
     void plugin.addListener('updateProgress', (ev) => {
       setProgress(ev);
-      if (ev.phase === 'paused' || ev.phase === 'downloading') {
+      if (ev.phase === 'downloading') {
+        setNetworkRestored(false);
+        setPendingBytes(ev.downloadedBytes);
+      }
+      if (ev.phase === 'paused') {
         setPendingBytes(ev.downloadedBytes);
       }
       if (ev.phase === 'permission_required' || ev.phase === 'installing') {
@@ -119,18 +131,20 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     }
 
     setErrorMsg(null);
+    setNetworkRestored(false);
     if (hasExtractedApk) {
       await plugin.installExtracted({ version: release.version });
       return;
     }
 
+    const totalSize = release.zipSizeBytes || release.apkSizeBytes || 0;
     setProgress({
       phase: 'downloading',
       downloadedBytes: pendingBytes,
-      totalBytes: release.zipSizeBytes || 0,
+      totalBytes: totalSize,
       percent:
-        release.zipSizeBytes > 0
-          ? Math.min(99, Math.round((pendingBytes / release.zipSizeBytes) * 100))
+        totalSize > 0
+          ? Math.min(99, Math.round((pendingBytes / totalSize) * 100))
           : 0,
     });
 
@@ -140,7 +154,11 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         version: release.version,
       });
     } catch {
-      setErrorMsg(isAr ? 'تعذر بدء التحميل.' : 'Could not start download.');
+      setErrorMsg(
+        isAr
+          ? 'تعذر بدء التحميل. تأكد من الاتصال واضغط «استئناف التحميل».'
+          : 'Could not start download. Check your connection and tap Resume.',
+      );
     }
   };
 
@@ -151,20 +169,37 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     }
   };
 
+  const handleRestartFromScratch = async () => {
+    if (!release) return;
+    const plugin = getNativeUpdater();
+    if (plugin?.clearPending) {
+      await plugin.clearPending({ version: release.version });
+    }
+    setPendingBytes(0);
+    setHasExtractedApk(false);
+    setProgress(null);
+    setErrorMsg(null);
+    setNetworkRestored(false);
+  };
+
   const isDownloading = progress?.phase === 'downloading';
   const isExtracting = progress?.phase === 'extracting';
   const needsPerm = progress?.phase === 'permission_required';
   const isPaused = progress?.phase === 'paused';
+  const hasNetworkDrop = isPaused && Boolean(progress?.error);
   const totalDisplay =
     (progress?.totalBytes && progress.totalBytes > 0
       ? progress.totalBytes
       : release?.zipSizeBytes || release?.apkSizeBytes || 0);
   const downloadedDisplay = progress?.downloadedBytes ?? pendingBytes;
+  const computedPercent =
+    totalDisplay > 0 ? Math.min(99, Math.round((downloadedDisplay / totalDisplay) * 100)) : 0;
   const percentDisplay =
     isExtracting || hasExtractedApk
       ? 100
-      : progress?.percent ??
-        (totalDisplay > 0 ? Math.min(99, Math.round((downloadedDisplay / totalDisplay) * 100)) : 0);
+      : progress && progress.percent > 0
+        ? progress.percent
+        : computedPercent;
 
   return (
     <div
@@ -244,13 +279,17 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                         ? isAr
                           ? 'جاري فك ضغط الحزمة والتحقق...'
                           : 'Extracting ZIP & verifying...'
-                        : isPaused
+                        : hasNetworkDrop
                           ? isAr
-                            ? 'توقف التحميل — يمكنك الإكمال من نفس النقطة'
-                            : 'Paused — ready to resume'
-                          : isAr
-                            ? 'جاري التحميل...'
-                            : 'Downloading...'}
+                            ? 'انقطع الاتصال — تم حفظ التقدم للإكمال'
+                            : 'Connection interrupted — progress saved'
+                          : isPaused || pendingBytes > 0 && !isDownloading
+                            ? isAr
+                              ? 'توقف التحميل — يمكنك الإكمال من نفس النقطة'
+                              : 'Paused — ready to resume'
+                            : isAr
+                              ? 'جاري التحميل...'
+                              : 'Downloading...'}
                     </span>
                     <span className="font-numeral font-bold text-white">{percentDisplay}%</span>
                   </div>
@@ -263,6 +302,25 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   <div className="font-numeral text-[11px] text-[#c9bfa9]">
                     {formatBytes(downloadedDisplay)} / {formatBytes(totalDisplay)}
                   </div>
+                </div>
+              )}
+
+              {hasNetworkDrop && (
+                <div className="flex items-start gap-2 rounded-lg bg-amber-500/15 p-2.5 text-xs text-amber-200">
+                  <WifiOff className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>
+                    {isAr
+                      ? `تم حفظ ${formatBytes(downloadedDisplay)} محلياً. عند عودة الإنترنت اضغط «استئناف التحميل» للإكمال دون إعادة من الصفر.`
+                      : `Saved ${formatBytes(downloadedDisplay)} locally. Tap Resume Download once back online to continue.`}
+                  </span>
+                </div>
+              )}
+
+              {networkRestored && !isDownloading && (
+                <div className="rounded-lg bg-emerald-500/15 p-2 text-xs text-emerald-200">
+                  {isAr
+                    ? 'عاد الاتصال بالإنترنت — يمكنك الضغط على «استئناف التحميل» الآن.'
+                    : 'Internet connection restored — tap Resume Download now.'}
                 </div>
               )}
 
@@ -316,6 +374,18 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                         <span>{isAr ? 'تحميل وتثبيت التحديث' : 'Download & Install'}</span>
                       </>
                     )}
+                  </button>
+                )}
+
+                {!isDownloading && !isExtracting && pendingBytes > 0 && nativeAndroid && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRestartFromScratch()}
+                    className="inline-flex items-center justify-center rounded-xl bg-white/8 p-2.5 text-[#d6ccb9] hover:bg-rose-500/20 hover:text-rose-200"
+                    title={isAr ? 'إعادة التحميل من البداية' : 'Restart from 0%'}
+                    aria-label={isAr ? 'إعادة التحميل من البداية' : 'Restart from 0%'}
+                  >
+                    <RotateCcw className="h-4 w-4" />
                   </button>
                 )}
 

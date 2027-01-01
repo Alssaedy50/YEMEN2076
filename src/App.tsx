@@ -536,6 +536,7 @@ function GameShell() {
             setSettingsOpen(false);
             setUpdaterOpen(true);
           }}
+          latestAvailableVersion={latestRelease?.isNewer ? latestRelease.version : null}
           onUiClick={handleUiClick}
         />
 

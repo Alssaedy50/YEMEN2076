@@ -28,6 +28,7 @@ interface NativeAppUpdaterPlugin {
     hasExtractedApk: boolean;
     isDownloading: boolean;
   }>;
+  clearPending?(opts: { version: string }): Promise<{ cleared: boolean }>;
   downloadAndInstall(opts: { url: string; version: string; sha256?: string }): Promise<void>;
   pauseDownload(): Promise<{ paused: boolean }>;
   installExtracted(opts: { version: string }): Promise<{ launched: boolean }>;

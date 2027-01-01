@@ -39,6 +39,7 @@ interface SettingsModalProps {
   onToggleAutoAccelerate: () => void;
   onResetSave: () => void;
   onOpenUpdater: () => void;
+  latestAvailableVersion?: string | null;
   onUiClick: () => void;
 }
 
@@ -80,6 +81,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleAutoAccelerate,
   onResetSave,
   onOpenUpdater,
+  latestAvailableVersion,
   onUiClick,
 }) => {
   const { t, language, setLanguage } = useI18n();
@@ -357,10 +359,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onUiClick();
                 onOpenUpdater();
               }}
-              className="inline-flex items-center gap-2 rounded-lg bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/35 transition-colors hover:bg-amber-500/30 whitespace-nowrap"
+              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold ring-1 transition-colors whitespace-nowrap ${
+                latestAvailableVersion
+                  ? 'bg-cyan-500/20 text-cyan-100 ring-cyan-400/50 hover:bg-cyan-500/30'
+                  : 'bg-amber-500/20 text-amber-200 ring-amber-400/35 hover:bg-amber-500/30'
+              }`}
             >
               <Download className="h-3.5 w-3.5" />
               <span>{language === 'ar' ? `التحديثات · v${APP_VERSION}` : `Updates · v${APP_VERSION}`}</span>
+              {latestAvailableVersion && (
+                <span className="font-numeral rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-[#0a0f1c]">
+                  {language === 'ar' ? `يتوفر v${latestAvailableVersion}` : `v${latestAvailableVersion} New`}
+                </span>
+              )}
             </button>
             {!nativeAndroid && !isInstalled && (isInstallable || isIOS) ? (
               <button
