@@ -1,6 +1,12 @@
-import { SaveData } from '../types/game';
+import { SaveData, VehicleCustomization } from '../types/game';
 
 const STORAGE_KEY = 'yemen2076_save_v1';
+
+export const DEFAULT_VEHICLE_CUSTOMIZATION: VehicleCustomization = {
+  paintColor: null,
+  underglowColor: '#06b6d4',
+  rimColor: '#e2e8f0',
+};
 
 export const DEFAULT_SAVE: SaveData = {
   language: 'ar',
@@ -15,6 +21,7 @@ export const DEFAULT_SAVE: SaveData = {
   topSpeedKmh: 0,
   discoveredLandmarks: [],
   runsCompleted: 0,
+  vehicleCustomization: { ...DEFAULT_VEHICLE_CUSTOMIZATION },
 };
 
 export function loadSaveData(): SaveData {
@@ -68,6 +75,20 @@ export function loadSaveData(): SaveData {
         typeof parsed.runsCompleted === 'number' && parsed.runsCompleted >= 0
           ? parsed.runsCompleted
           : 0,
+      vehicleCustomization: {
+        paintColor:
+          typeof parsed.vehicleCustomization?.paintColor === 'string'
+            ? parsed.vehicleCustomization.paintColor
+            : null,
+        underglowColor:
+          typeof parsed.vehicleCustomization?.underglowColor === 'string'
+            ? parsed.vehicleCustomization.underglowColor
+            : DEFAULT_VEHICLE_CUSTOMIZATION.underglowColor,
+        rimColor:
+          typeof parsed.vehicleCustomization?.rimColor === 'string'
+            ? parsed.vehicleCustomization.rimColor
+            : DEFAULT_VEHICLE_CUSTOMIZATION.rimColor,
+      },
     };
   } catch {
     return { ...DEFAULT_SAVE };

@@ -13,6 +13,7 @@ import {
   HudSnapshot,
   LandmarkNode,
   RunSummary,
+  VehicleCustomization,
   VehicleSpec,
 } from '../types/game';
 import { SoundManager } from '../audio/SoundManager';
@@ -108,6 +109,11 @@ export class SceneManager {
   private player: BuiltPlayerVehicle;
   private glbVehicle: LoadedGlbVehicle | null = null;
   private glbLoadToken = 0;
+  private vehicleCustomization: VehicleCustomization = {
+    paintColor: null,
+    underglowColor: '#06b6d4',
+    rimColor: '#e2e8f0',
+  };
   private traffic: TrafficAI;
   private particles: ParticlePool;
 
@@ -579,6 +585,12 @@ export class SceneManager {
     this.autoAccelerate = enabled;
   }
 
+  public setVehicleCustomization(custom: VehicleCustomization): void {
+    this.vehicleCustomization = { ...custom };
+    this.player.bodyMat.color.set(custom.paintColor ?? this.vehicleSpec.bodyColor);
+    this.glbVehicle?.applyCustomization(this.vehicleCustomization);
+  }
+
   public setVehicleSpec(spec: VehicleSpec): void {
     if (this.vehicleSpec.id === spec.id) return;
     this.vehicleSpec = spec;
@@ -603,7 +615,7 @@ export class SceneManager {
 
   private async attachGlbIfAvailable(spec: VehicleSpec): Promise<void> {
     const token = ++this.glbLoadToken;
-    const loaded = await tryLoadVehicleGlb(spec);
+    const loaded = await tryLoadVehicleGlb(spec, this.vehicleCustomization);
     if (!loaded) return;
     if (this.disposed || token !== this.glbLoadToken || this.vehicleSpec.id !== spec.id) {
       loaded.dispose();
@@ -619,6 +631,7 @@ export class SceneManager {
       if (w.parent) w.parent.visible = false;
     });
     this.glbVehicle = loaded;
+    this.glbVehicle.applyCustomization(this.vehicleCustomization);
     this.player.root.add(loaded.root);
   }
 

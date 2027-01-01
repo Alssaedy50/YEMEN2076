@@ -1,19 +1,20 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { VehicleSpec } from '../types/game';
+import { VehicleCustomization, VehicleSpec } from '../types/game';
 
 /**
  * 100% Offline-Safe Sculpted GLB/glTF Vehicle Model Loader (with local WASM Draco decoder).
- * Loads photorealistic high-polygon automotive 3D models from public/models/,
- * applies metallic clearcoat PBR paint matching the selected VehicleSpec,
- * maps dynamic brake lights & glowing 2076 cyber headlights, and binds all 4 wheels.
+ * Supports 3 distinct vehicle GLB models (Al-Sanaani E-4X4, Shibam GT-2076, Socotra EV-X),
+ * metallic clearcoat PBR paint, dynamic brake lights, 4-wheel binding, and live Garage customization
+ * (exterior paint, underglow neon strip, and rim finish).
  */
 export interface LoadedGlbVehicle {
   root: THREE.Group;
   wheels: THREE.Object3D[];
   frontWheelPivots: THREE.Object3D[];
   brakeLightMats: THREE.MeshStandardMaterial[];
+  applyCustomization: (custom: VehicleCustomization) => void;
   dispose: () => void;
 }
 
@@ -24,7 +25,10 @@ dracoLoader.setDecoderConfig({ type: 'wasm' });
 const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 
-export async function tryLoadVehicleGlb(spec: VehicleSpec): Promise<LoadedGlbVehicle | null> {
+export async function tryLoadVehicleGlb(
+  spec: VehicleSpec,
+  customization?: VehicleCustomization,
+): Promise<LoadedGlbVehicle | null> {
   if (!spec.hasExternalModel || !spec.modelUrl) return null;
 
   return new Promise((resolve) => {
@@ -50,12 +54,15 @@ export async function tryLoadVehicleGlb(spec: VehicleSpec): Promise<LoadedGlbVeh
         box.setFromObject(root);
         const center = new THREE.Vector3();
         box.getCenter(center);
-        const clearanceLift = spec.bodyStyle === 'suv' ? 0.1 : spec.bodyStyle === 'hyper_suv' ? 0.05 : 0.02;
+        const clearanceLift = spec.bodyStyle === 'suv' ? 0.06 : spec.bodyStyle === 'hyper_suv' ? 0.04 : 0.02;
         root.position.set(-center.x, -box.min.y + clearanceLift, -center.z);
 
-        // Shared custom automotive clearcoat PBR materials tuned per VehicleSpec
+        // Shared custom automotive clearcoat PBR materials tuned per VehicleSpec + Garage customization
+        const initialPaint = customization?.paintColor ?? spec.bodyColor;
+        const initialRim = customization?.rimColor ?? '#e2e8f0';
+
         const bodyPaintMat = new THREE.MeshPhysicalMaterial({
-          color: spec.bodyColor,
+          color: initialPaint,
           metalness: 0.72,
           roughness: 0.18,
           clearcoat: 1.0,
@@ -79,6 +86,12 @@ export async function tryLoadVehicleGlb(spec: VehicleSpec): Promise<LoadedGlbVeh
           roughness: 0.26,
           envMapIntensity: 0.9,
         });
+        const rimMetalMat = new THREE.MeshStandardMaterial({
+          color: initialRim,
+          metalness: 0.88,
+          roughness: 0.2,
+          envMapIntensity: 1.25,
+        });
         const brakeGlowMat = new THREE.MeshStandardMaterial({
           color: '#991b1b',
           emissive: '#ef4444',
@@ -92,7 +105,7 @@ export async function tryLoadVehicleGlb(spec: VehicleSpec): Promise<LoadedGlbVeh
           emissiveIntensity: 1.15,
           roughness: 0.16,
         });
-        mats.push(bodyPaintMat, glassPbrMat, accentTrimMat, brakeGlowMat, headGlowMat);
+        mats.push(bodyPaintMat, glassPbrMat, accentTrimMat, rimMetalMat, brakeGlowMat, headGlowMat);
         brakeLightMats.push(brakeGlowMat);
 
         root.traverse((obj) => {
@@ -117,7 +130,17 @@ export async function tryLoadVehicleGlb(spec: VehicleSpec): Promise<LoadedGlbVeh
               objName === 'lights'
             ) {
               obj.material = headGlowMat;
-            } else if (matName.includes('ferrari_yellow') || objName.includes('yellow_trim')) {
+            } else if (
+              matName.includes('rim_metal') ||
+              matName.includes('rim') ||
+              matName.includes('alloy')
+            ) {
+              obj.material = rimMetalMat;
+            } else if (
+              matName.includes('ferrari_yellow') ||
+              matName.includes('accent_trim') ||
+              objName.includes('yellow_trim')
+            ) {
               obj.material = accentTrimMat;
             } else if (origMat) {
               mats.push(origMat);
@@ -136,13 +159,45 @@ export async function tryLoadVehicleGlb(spec: VehicleSpec): Promise<LoadedGlbVeh
           }
         });
 
+        // Subtle 2076 Underglow Neon Ground Halo & Side Bars
+        const underglowColor = customization?.underglowColor ?? '#06b6d4';
+        const underglowMat = new THREE.MeshBasicMaterial({
+          color: underglowColor === 'none' ? '#06b6d4' : underglowColor,
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        mats.push(underglowMat);
+
+        const underglowGeo = new THREE.PlaneGeometry(2.15, 4.35);
+        underglowGeo.rotateX(-Math.PI * 0.5);
+        geos.push(underglowGeo);
+        const underglowMesh = new THREE.Mesh(underglowGeo, underglowMat);
+        underglowMesh.position.set(0, 0.055, 0);
+        underglowMesh.visible = underglowColor !== 'none';
+
         const wrapper = new THREE.Group();
         wrapper.add(root);
+        wrapper.add(underglowMesh);
+
+        const applyCustomization = (custom: VehicleCustomization) => {
+          bodyPaintMat.color.set(custom.paintColor ?? spec.bodyColor);
+          rimMetalMat.color.set(custom.rimColor || '#e2e8f0');
+          const showNeon = Boolean(custom.underglowColor && custom.underglowColor !== 'none');
+          underglowMesh.visible = showNeon;
+          if (showNeon) {
+            underglowMat.color.set(custom.underglowColor);
+          }
+        };
+
         resolve({
           root: wrapper,
           wheels,
           frontWheelPivots,
           brakeLightMats,
+          applyCustomization,
           dispose: () => {
             geos.forEach((g) => g.dispose());
             mats.forEach((m) => m.dispose());

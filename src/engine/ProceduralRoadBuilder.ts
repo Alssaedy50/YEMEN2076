@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CityConfig, LandmarkNode, LocalizedText } from '../types/game';
 import { CanvasSignGenerator } from './CanvasSignGenerator';
+import { buildAlSalehMosque2076 } from './landmarks/AlSalehMosqueBuilder';
 import { LIGHTING_CONFIG } from './lightingConfig';
 
 export interface EnergyOrb {
@@ -2410,6 +2411,36 @@ export function buildCityWorld(
     plazaGroup.add(haddaStar);
     roundaboutMonuments.push(haddaStar);
     root.add(plazaGroup);
+
+    // Monumental Al-Saleh Mosque 2076 (جامع الصالح 2076) on the east side of Al-Sabeen Corridor
+    const mosqueMeter = 980;
+    const mNorm = clamp(mosqueMeter / curveLength, 0.05, 0.92);
+    curve.getPointAt(mNorm, _pt);
+    curve.getTangentAt(mNorm, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const mosqueSignTex = signGen.createShopSign(
+      'جامع الصالح 2076 · ميدان السبعين',
+      'AL-SALEH MOSQUE 2076 · AL-SABEEN',
+      '#fbbf24',
+      '#121622',
+    );
+    const alSalehMosque = buildAlSalehMosque2076({
+      trackGeo,
+      trackMat,
+      emissiveMaterials,
+      stoneMap: babWallAlbedo,
+      stoneNormal: babWallNormal,
+      signTexture: mosqueSignTex,
+    });
+    const mOffset = roadWidthAt(mosqueMeter) * 0.5 + 48;
+    alSalehMosque.position.copy(_pt).addScaledVector(_right, mOffset);
+    alSalehMosque.position.y = _pt.y;
+    alSalehMosque.lookAt(
+      alSalehMosque.position.x + _tan.x * 20,
+      alSalehMosque.position.y,
+      alSalehMosque.position.z + _tan.z * 20,
+    );
+    root.add(alSalehMosque);
 
     // Overhead Directional Highway Gantry just before the West Exit (Al-Sabeen Split)
     const gantryMeter = Math.max(40, br.exitJunctionMeter - 72);

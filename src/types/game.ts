@@ -189,6 +189,13 @@ export interface SaveData {
   topSpeedKmh: number;
   discoveredLandmarks: string[];
   runsCompleted: number;
+  vehicleCustomization: VehicleCustomization;
+}
+
+export interface VehicleCustomization {
+  paintColor: string | null;
+  underglowColor: string;
+  rimColor: string;
 }
 
 export interface HudSnapshot {

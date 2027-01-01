@@ -23,6 +23,7 @@ import {
   Language,
   RunSummary,
   SaveData,
+  VehicleCustomization,
   VehicleSpec,
 } from './types/game';
 import { isFullscreenActive, toggleFullscreenLandscape } from './utils/fullscreen';
@@ -239,6 +240,10 @@ function GameShell() {
   useEffect(() => {
     sceneRef.current?.setVehicleSpec(getVehicleById(save.selectedVehicleId));
   }, [save.selectedVehicleId]);
+
+  useEffect(() => {
+    sceneRef.current?.setVehicleCustomization(save.vehicleCustomization);
+  }, [save.vehicleCustomization]);
 
   useEffect(() => {
     sceneRef.current?.applyGraphicsQuality(save.graphicsQuality);
@@ -471,8 +476,12 @@ function GameShell() {
         <GarageModal
           open={garageOpen}
           selectedVehicleId={save.selectedVehicleId}
+          customization={save.vehicleCustomization}
           onSelect={(vehicle: VehicleSpec) =>
             updateSave((prev) => ({ ...prev, selectedVehicleId: vehicle.id }))
+          }
+          onCustomizationChange={(vehicleCustomization: VehicleCustomization) =>
+            updateSave((prev) => ({ ...prev, vehicleCustomization }))
           }
           onClose={() => setGarageOpen(false)}
           onUiClick={handleUiClick}
