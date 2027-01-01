@@ -2,6 +2,9 @@ name: Build Offline Android APK
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - 'v*'
   workflow_dispatch:

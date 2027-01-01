@@ -421,15 +421,15 @@ export function stepFreeDrivePhysics(
     if (input.right) steerInput += 1;
   }
 
-  // True 360-degree Ackermann Bicycle Steering (responsive at low/mid speed, stable at high speed)
+  // Snappy 360-degree Ackermann Steering (instant turn-in bite + agile highway & roundabout handling)
   const effectiveAbsSpeed = Math.abs(state.speed);
-  const lowSpeedCurve = clamp(effectiveAbsSpeed / 6.5, 0, 1);
-  const highSpeedStability = 1.0 / (1.0 + effectiveAbsSpeed * 0.021);
+  const lowSpeedCurve = clamp(effectiveAbsSpeed / 2.8, 0, 1);
+  const highSpeedStability = 1.0 / (1.0 + effectiveAbsSpeed * 0.0085);
   const reverseSign = state.speed < -0.1 ? -1 : 1;
-  const maxYawRate = (1.55 + (spec.steerRate - 6.8) * 0.09) * surfaceGrip * (state.isAirborne ? 0.28 : 1.0);
+  const maxYawRate = (2.65 + (spec.steerRate - 6.8) * 0.14) * surfaceGrip * (state.isAirborne ? 0.35 : 1.0);
   // Left steer (-1) increases heading (+yaw CCW in Three.js Y-up), right steer (+1) decreases heading
   const targetYawRate = -steerInput * reverseSign * maxYawRate * lowSpeedCurve * highSpeedStability;
-  state.angularVelocity = damp(state.angularVelocity, targetYawRate, 11.0, dt);
+  state.angularVelocity = damp(state.angularVelocity, targetYawRate, 19.5, dt);
   state.heading += state.angularVelocity * dt;
 
   // Keep heading wrapped cleanly in [-PI, PI]

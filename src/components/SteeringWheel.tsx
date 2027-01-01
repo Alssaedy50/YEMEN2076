@@ -5,20 +5,29 @@ interface SteeringWheelProps {
   label: string;
 }
 
-const MAX_ANGLE_DEG = 105;
+const MAX_ANGLE_DEG = 62;
+const SLIDE_FULL_LOCK_PX = 42;
 
 /**
- * Interactive rotatable 2D virtual steering wheel with smooth spring-back to center.
- * Outputs normalized analog steering value in [-1, 1] via pointer events.
+ * High-responsiveness 2D virtual steering wheel supporting BOTH natural twist
+ * and horizontal thumb-slide with immediate initial bite and snappy spring-back.
  */
 export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, label }) => {
   const wheelRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
   const activePointerId = useRef<number | null>(null);
   const startAngleRef = useRef(0);
+  const startXRef = useRef(0);
   const angleRef = useRef(0);
   const rafRef = useRef(0);
   const [displayAngle, setDisplayAngle] = useState(0);
+
+  const emitSteer = (deg: number) => {
+    const linear = Math.max(-1, Math.min(1, deg / MAX_ANGLE_DEG));
+    // Crisp non-linear curve so small inputs respond immediately without dead feel
+    const curved = Math.sign(linear) * Math.pow(Math.abs(linear), 0.82);
+    onSteerChange(curved);
+  };
 
   const getPointerAngle = (clientX: number, clientY: number): number => {
     const el = wheelRef.current;
@@ -40,8 +49,8 @@ export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, lab
     stopSpring();
     const step = () => {
       if (draggingRef.current) return;
-      angleRef.current *= 0.72;
-      if (Math.abs(angleRef.current) < 0.8) {
+      angleRef.current *= 0.58;
+      if (Math.abs(angleRef.current) < 1.0) {
         angleRef.current = 0;
         setDisplayAngle(0);
         onSteerChange(0);
@@ -49,7 +58,7 @@ export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, lab
         return;
       }
       setDisplayAngle(angleRef.current);
-      onSteerChange(angleRef.current / MAX_ANGLE_DEG);
+      emitSteer(angleRef.current);
       rafRef.current = window.requestAnimationFrame(step);
     };
     rafRef.current = window.requestAnimationFrame(step);
@@ -68,6 +77,7 @@ export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, lab
     draggingRef.current = true;
     activePointerId.current = e.pointerId;
     startAngleRef.current = getPointerAngle(e.clientX, e.clientY) - angleRef.current;
+    startXRef.current = e.clientX - (angleRef.current / MAX_ANGLE_DEG) * SLIDE_FULL_LOCK_PX;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -78,14 +88,17 @@ export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, lab
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current || activePointerId.current !== e.pointerId) return;
     e.preventDefault();
-    let delta = getPointerAngle(e.clientX, e.clientY) - startAngleRef.current;
-    // Normalize wrap-around across +-180 degrees
-    if (delta > 180) delta -= 360;
-    if (delta < -180) delta += 360;
-    const clamped = Math.max(-MAX_ANGLE_DEG, Math.min(MAX_ANGLE_DEG, delta));
+    let rotDelta = getPointerAngle(e.clientX, e.clientY) - startAngleRef.current;
+    if (rotDelta > 180) rotDelta -= 360;
+    if (rotDelta < -180) rotDelta += 360;
+
+    // Also evaluate direct horizontal thumb slide so swiping left/right feels instant
+    const slideDeg = ((e.clientX - startXRef.current) / SLIDE_FULL_LOCK_PX) * MAX_ANGLE_DEG;
+    const chosen = Math.abs(slideDeg) > Math.abs(rotDelta) ? slideDeg : rotDelta;
+    const clamped = Math.max(-MAX_ANGLE_DEG, Math.min(MAX_ANGLE_DEG, chosen));
     angleRef.current = clamped;
     setDisplayAngle(clamped);
-    onSteerChange(clamped / MAX_ANGLE_DEG);
+    emitSteer(clamped);
   };
 
   const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -100,10 +113,10 @@ export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, lab
     let next = angleRef.current;
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      next = Math.max(-MAX_ANGLE_DEG, next - 20);
+      next = Math.max(-MAX_ANGLE_DEG, next - 18);
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
-      next = Math.min(MAX_ANGLE_DEG, next + 20);
+      next = Math.min(MAX_ANGLE_DEG, next + 18);
     } else if (e.key === 'Home' || e.key === 'End' || e.key === ' ') {
       e.preventDefault();
       next = 0;
@@ -113,7 +126,7 @@ export const SteeringWheel: React.FC<SteeringWheelProps> = ({ onSteerChange, lab
     stopSpring();
     angleRef.current = next;
     setDisplayAngle(next);
-    onSteerChange(next / MAX_ANGLE_DEG);
+    emitSteer(next);
   };
 
   return (
