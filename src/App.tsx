@@ -10,12 +10,14 @@ import { fetchLatestGitHubRelease, ReleaseInfo } from './utils/appUpdater';
 import { StartScreen } from './components/StartScreen';
 import { WebGLErrorBoundary, WebGLRecoveryScreen } from './components/WebGLErrorBoundary';
 import { getVehicleById, SANAA_2076 } from './data/cities/sanaa2076';
+import { getCircuitById } from './data/cities/nuqum2076';
 import { SceneManager } from './engine/SceneManager';
 import { I18nProvider } from './i18n/I18nContext';
 import {
   AtmosphereMode,
   CameraViewMode,
   ControlMode,
+  GameMode,
   GameState,
   GraphicsQuality,
   HudSnapshot,
@@ -79,6 +81,8 @@ function GameShell() {
 
   gameStateRef.current = gameState;
   saveRef.current = save;
+
+  const activeCity = getCircuitById(save.selectedCircuitId);
 
   const updateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
@@ -186,9 +190,10 @@ function GameShell() {
     if (!container || !soundRef.current) return;
 
     setWebglLost(false);
+    const city = getCircuitById(save.selectedCircuitId);
     const manager = new SceneManager({
       container,
-      city: SANAA_2076,
+      city,
       vehicleSpec: getVehicleById(saveRef.current.selectedVehicleId),
       sound: soundRef.current,
       initialQuality: saveRef.current.graphicsQuality,
@@ -223,6 +228,8 @@ function GameShell() {
     });
     manager.setAutoAccelerate(saveRef.current.autoAccelerate);
     manager.setAtmosphereMode(saveRef.current.atmosphereMode);
+    manager.setGameMode(saveRef.current.gameMode);
+    manager.setVehicleCustomization(saveRef.current.vehicleCustomization);
     sceneRef.current = manager;
 
     const params = new URLSearchParams(window.location.search);
@@ -235,7 +242,7 @@ function GameShell() {
       manager.dispose();
       sceneRef.current = null;
     };
-  }, [mountNonce, updateSave]);
+  }, [mountNonce, save.selectedCircuitId, updateSave]);
 
   useEffect(() => {
     sceneRef.current?.setVehicleSpec(getVehicleById(save.selectedVehicleId));
@@ -256,6 +263,10 @@ function GameShell() {
   useEffect(() => {
     sceneRef.current?.setAutoAccelerate(save.autoAccelerate);
   }, [save.autoAccelerate]);
+
+  useEffect(() => {
+    sceneRef.current?.setGameMode(save.gameMode);
+  }, [save.gameMode]);
 
   // Keyboard controls
   useEffect(() => {
@@ -309,7 +320,7 @@ function GameShell() {
       }
 
       soundRef.current?.unlock();
-    soundRef.current?.setPaused(false);
+      soundRef.current?.setPaused(false);
       if (code === 'KeyW' || code === 'ArrowUp') sceneRef.current?.setInput({ throttle: true });
       if (code === 'KeyS' || code === 'ArrowDown') sceneRef.current?.setInput({ brake: true });
       if (code === 'KeyA' || code === 'ArrowLeft') sceneRef.current?.setInput({ left: true });
@@ -373,7 +384,7 @@ function GameShell() {
   const handleTouchControl = useCallback(
     (key: 'left' | 'right' | 'throttle' | 'brake' | 'nitro', active: boolean) => {
       soundRef.current?.unlock();
-    soundRef.current?.setPaused(false);
+      soundRef.current?.setPaused(false);
       sceneRef.current?.setInput({ [key]: active });
     },
     [],
@@ -431,6 +442,12 @@ function GameShell() {
             onOpenSettings={() => setSettingsOpen(true)}
             onOpenGarage={() => setGarageOpen(true)}
             onOpenUpdater={() => setUpdaterOpen(true)}
+            onSelectCircuit={(selectedCircuitId: string) =>
+              updateSave((prev) => ({ ...prev, selectedCircuitId }))
+            }
+            onSelectGameMode={(gameMode: GameMode) =>
+              updateSave((prev) => ({ ...prev, gameMode }))
+            }
             updateAvailable={Boolean(latestRelease?.isNewer)}
             onUiClick={handleUiClick}
           />
@@ -439,8 +456,8 @@ function GameShell() {
         {gameState === 'playing' && (
           <HUD
             snapshot={hud}
-            city={SANAA_2076}
-            landmarks={SANAA_2076.landmarks}
+            city={activeCity}
+            landmarks={activeCity.landmarks}
             muted={save.musicMuted && save.sfxMuted}
             controlMode={save.controlMode}
             autoAccelerate={save.autoAccelerate}

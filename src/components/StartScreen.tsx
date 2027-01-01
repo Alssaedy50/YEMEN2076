@@ -1,18 +1,23 @@
 import React, { useState } from 'react';
 import {
   CarFront,
+  Compass,
   Download,
+  Flag,
+  Ghost,
   Globe,
   Lock,
   MapPin,
   Maximize2,
   Minimize2,
+  Mountain,
   Play,
   Settings,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { ProvincePreview, SaveData } from '../types/game';
+import { GameMode, ProvincePreview, SaveData } from '../types/game';
 import { getVehicleById, SANAA_2076, YEMEN_PROVINCES } from '../data/cities/sanaa2076';
+import { PLAYABLE_CIRCUITS } from '../data/cities/nuqum2076';
 import { formatRaceTime } from '../engine/gameRules';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { isNativeAndroid } from '../utils/appUpdater';
@@ -25,6 +30,8 @@ interface StartScreenProps {
   onOpenSettings: () => void;
   onOpenGarage: () => void;
   onOpenUpdater: () => void;
+  onSelectCircuit: (circuitId: string) => void;
+  onSelectGameMode: (mode: GameMode) => void;
   updateAvailable?: boolean;
   onUiClick: () => void;
 }
@@ -40,6 +47,12 @@ const YEMEN_MAINLAND_PATH =
 const SOCOTRA_PATH =
   'M90 73 C93 70.5 99 70 103 71.5 C106 72.5 106 74.5 102.5 75.5 C98.5 76.5 92.5 76 90 73 Z';
 
+const GAME_MODES: { id: GameMode; labelAr: string; labelEn: string }[] = [
+  { id: 'race', labelAr: 'سباق', labelEn: 'Race' },
+  { id: 'free_roam', labelAr: 'قيادة حرة', labelEn: 'Free Roam' },
+  { id: 'ghost', labelAr: 'شبح الزمن', labelEn: 'Ghost' },
+];
+
 export const StartScreen: React.FC<StartScreenProps> = ({
   save,
   isFullscreen,
@@ -48,6 +61,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onOpenSettings,
   onOpenGarage,
   onOpenUpdater,
+  onSelectCircuit,
+  onSelectGameMode,
   updateAvailable,
   onUiClick,
 }) => {
@@ -278,22 +293,77 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </div>
 
               {selectedProvince.unlocked ? (
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] text-[#c9bfa9]">
-                  <span>
-                    {t.bestTime}:{' '}
-                    <strong className="font-numeral text-[#f5efe6]">
-                      {save.bestTimeSeconds !== null
-                        ? formatRaceTime(save.bestTimeSeconds)
-                        : t.noRecord}
-                    </strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {t.landmarks}:{' '}
-                    <strong className="font-numeral text-amber-300">
-                      {save.discoveredLandmarks.length}/{SANAA_2076.landmarks.length}
-                    </strong>
-                  </span>
+                <div className="space-y-1.5">
+                  {/* Circuit & Game Mode Selector Pills */}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {PLAYABLE_CIRCUITS.map((circuit) => {
+                      const active = save.selectedCircuitId === circuit.id;
+                      return (
+                        <button
+                          key={circuit.id}
+                          type="button"
+                          onClick={() => {
+                            onUiClick();
+                            onSelectCircuit(circuit.id);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-cyan-400 text-[#09111f]'
+                              : 'bg-white/8 text-[#d6ccb9] hover:bg-white/14'
+                          }`}
+                        >
+                          {circuit.id === 'nuqum-2076' ? (
+                            <Mountain className="h-2.5 w-2.5 shrink-0" />
+                          ) : (
+                            <MapPin className="h-2.5 w-2.5 shrink-0" />
+                          )}
+                          <span>{circuit.name[language]}</span>
+                        </button>
+                      );
+                    })}
+                    <span className="mx-0.5 text-white/25" aria-hidden="true">|</span>
+                    {GAME_MODES.map((m) => {
+                      const active = save.gameMode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            onUiClick();
+                            onSelectGameMode(m.id);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/60'
+                              : 'bg-white/6 text-[#bdb4a4] hover:bg-white/12'
+                          }`}
+                        >
+                          {m.id === 'race' && <Flag className="h-2.5 w-2.5 shrink-0" />}
+                          {m.id === 'free_roam' && <Compass className="h-2.5 w-2.5 shrink-0" />}
+                          {m.id === 'ghost' && <Ghost className="h-2.5 w-2.5 shrink-0" />}
+                          <span>{language === 'ar' ? m.labelAr : m.labelEn}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] text-[#c9bfa9]">
+                    <span>
+                      {t.bestTime}:{' '}
+                      <strong className="font-numeral text-[#f5efe6]">
+                        {save.bestTimeSeconds !== null
+                          ? formatRaceTime(save.bestTimeSeconds)
+                          : t.noRecord}
+                      </strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {t.landmarks}:{' '}
+                      <strong className="font-numeral text-amber-300">
+                        {save.discoveredLandmarks.length}/{SANAA_2076.landmarks.length}
+                      </strong>
+                    </span>
+                  </div>
                 </div>
               ) : (
                 <p className="text-[11px] text-[#b8afa0] truncate">

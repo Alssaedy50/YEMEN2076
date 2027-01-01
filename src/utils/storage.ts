@@ -1,4 +1,4 @@
-import { SaveData, VehicleCustomization } from '../types/game';
+import { GameMode, GhostFrame, SaveData, VehicleCustomization } from '../types/game';
 
 const STORAGE_KEY = 'yemen2076_save_v1';
 
@@ -22,7 +22,32 @@ export const DEFAULT_SAVE: SaveData = {
   discoveredLandmarks: [],
   runsCompleted: 0,
   vehicleCustomization: { ...DEFAULT_VEHICLE_CUSTOMIZATION },
+  gameMode: 'race',
+  selectedCircuitId: 'sanaa-2076',
 };
+
+const GHOST_STORAGE_PREFIX = 'yemen2076_ghost_v1_';
+
+export function loadGhostReplay(circuitId: string): GhostFrame[] {
+  try {
+    const raw = window.localStorage.getItem(`${GHOST_STORAGE_PREFIX}${circuitId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as GhostFrame[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveGhostReplay(circuitId: string, frames: GhostFrame[]): void {
+  try {
+    if (frames.length < 4) return;
+    const capped = frames.slice(0, 1200);
+    window.localStorage.setItem(`${GHOST_STORAGE_PREFIX}${circuitId}`, JSON.stringify(capped));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function loadSaveData(): SaveData {
   try {
@@ -89,6 +114,11 @@ export function loadSaveData(): SaveData {
             ? parsed.vehicleCustomization.rimColor
             : DEFAULT_VEHICLE_CUSTOMIZATION.rimColor,
       },
+      gameMode: (
+        parsed.gameMode === 'free_roam' || parsed.gameMode === 'ghost' ? parsed.gameMode : 'race'
+      ) as GameMode,
+      selectedCircuitId:
+        parsed.selectedCircuitId === 'nuqum-2076' ? 'nuqum-2076' : 'sanaa-2076',
     };
   } catch {
     return { ...DEFAULT_SAVE };

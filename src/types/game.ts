@@ -10,6 +10,16 @@ export type CameraViewMode = 'chase' | 'hood' | 'wide';
 
 export type AtmosphereMode = 'auto' | 'sunset' | 'night' | 'rain' | 'day';
 
+export type GameMode = 'race' | 'free_roam' | 'ghost';
+
+export interface GhostFrame {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  h: number;
+}
+
 export type LandmarkType =
   | 'gate'
   | 'roundabout'
@@ -190,6 +200,8 @@ export interface SaveData {
   discoveredLandmarks: string[];
   runsCompleted: number;
   vehicleCustomization: VehicleCustomization;
+  gameMode: GameMode;
+  selectedCircuitId: string;
 }
 
 export interface VehicleCustomization {

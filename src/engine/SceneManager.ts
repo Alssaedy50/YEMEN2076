@@ -8,7 +8,9 @@ import {
   AtmosphereMode,
   CameraViewMode,
   CityConfig,
+  GameMode,
   GameState,
+  GhostFrame,
   GraphicsQuality,
   HudSnapshot,
   LandmarkNode,
@@ -39,6 +41,7 @@ import { buildCityWorld, BuiltCityWorld } from './ProceduralRoadBuilder';
 import { TrafficAI } from './TrafficAI';
 import { buildPlayerSUV, BuiltPlayerVehicle } from './VehicleBuilder';
 import { LoadedGlbVehicle, tryLoadVehicleGlb } from './VehicleModelLoader';
+import { loadGhostReplay, saveGhostReplay } from '../utils/storage';
 import { ATMOSPHERE_PRESETS, LIGHTING_CONFIG, ResolvedAtmosphere } from './lightingConfig';
 
 export interface SceneManagerCallbacks {
@@ -109,6 +112,11 @@ export class SceneManager {
   private player: BuiltPlayerVehicle;
   private glbVehicle: LoadedGlbVehicle | null = null;
   private glbLoadToken = 0;
+  private gameMode: GameMode = 'race';
+  private ghostMesh: THREE.Group | null = null;
+  private ghostPlayback: GhostFrame[] = [];
+  private ghostRecording: GhostFrame[] = [];
+  private ghostSampleAccum = 0;
   private vehicleCustomization: VehicleCustomization = {
     paintColor: null,
     underglowColor: '#06b6d4',
@@ -374,6 +382,12 @@ export class SceneManager {
     this.particles = new ParticlePool(96);
     this.scene.add(this.particles.mesh);
 
+    // Holographic Ghost Car mesh for Ghost Time Trial mode
+    this.ghostMesh = this.buildGhostCarMesh();
+    this.ghostMesh.visible = false;
+    this.scene.add(this.ghostMesh);
+    this.ghostPlayback = loadGhostReplay(this.city.id);
+
     // Lightweight 3D falling rain streaks wrapping smoothly around the camera in Rain mode
     this.rainOffsets = new Float32Array(this.rainCount * 3);
     const rainVerts = new Float32Array(this.rainCount * 2 * 3);
@@ -586,6 +600,44 @@ export class SceneManager {
     this.autoAccelerate = enabled;
   }
 
+  public setGameMode(mode: GameMode): void {
+    this.gameMode = mode;
+    if (this.ghostMesh) {
+      this.ghostMesh.visible = mode === 'ghost' && this.state === 'playing' && this.ghostPlayback.length > 2;
+    }
+  }
+
+  private buildGhostCarMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const holoMat = new THREE.MeshBasicMaterial({
+      color: '#22d3ee',
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const wireMat = new THREE.MeshBasicMaterial({
+      color: '#67e8f9',
+      wireframe: true,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    const bodyGeo = new THREE.BoxGeometry(2.05, 0.72, 4.65);
+    const body = new THREE.Mesh(bodyGeo, holoMat);
+    body.position.y = 0.65;
+    g.add(body);
+    const bodyWire = new THREE.Mesh(bodyGeo, wireMat);
+    bodyWire.position.y = 0.65;
+    g.add(bodyWire);
+
+    const cabinGeo = new THREE.BoxGeometry(1.56, 0.56, 2.15);
+    const cabin = new THREE.Mesh(cabinGeo, holoMat);
+    cabin.position.set(0, 1.24, 0.12);
+    g.add(cabin);
+    return g;
+  }
+
   public setVehicleCustomization(custom: VehicleCustomization): void {
     this.vehicleCustomization = { ...custom };
     this.player.bodyMat.color.set(custom.paintColor ?? this.vehicleSpec.bodyColor);
@@ -656,6 +708,12 @@ export class SceneManager {
     this.clearInput();
     this.runElapsed = 0;
     this.orbsCollected = 0;
+    this.ghostRecording = [];
+    this.ghostSampleAccum = 0;
+    this.ghostPlayback = loadGhostReplay(this.city.id);
+    if (this.ghostMesh) {
+      this.ghostMesh.visible = this.gameMode === 'ghost' && this.ghostPlayback.length > 2;
+    }
     this.nearMissCount = 0;
     this.nearMissFlash = 0;
     this.collisions = 0;
@@ -1498,8 +1556,47 @@ export class SceneManager {
         this.camera.updateProjectionMatrix();
       }
 
-      // Check Finish Line (Bab Al-Yemen at 2200m on Main Sanaa Spine!)
-      if (onMainRoad && this.vehicleState.distanceMeters >= this.city.totalMeters) {
+      // Ghost Car Recording & Holographic Replay
+      this.ghostSampleAccum += dt;
+      if (this.ghostSampleAccum >= 0.12 && this.ghostRecording.length < 1200) {
+        this.ghostSampleAccum = 0;
+        this.ghostRecording.push({
+          t: Number(this.runElapsed.toFixed(2)),
+          x: Number(this.vehicleState.worldX.toFixed(2)),
+          y: Number((this.vehicleState.worldY + this.vehicleState.verticalOffset).toFixed(2)),
+          z: Number(this.vehicleState.worldZ.toFixed(2)),
+          h: Number(this.vehicleState.heading.toFixed(3)),
+        });
+      }
+      if (this.ghostMesh && this.gameMode === 'ghost' && this.ghostPlayback.length > 2) {
+        this.ghostMesh.visible = true;
+        const frames = this.ghostPlayback;
+        let idx = frames.length - 1;
+        for (let k = 0; k < frames.length - 1; k++) {
+          if (frames[k + 1].t >= this.runElapsed) {
+            idx = k;
+            break;
+          }
+        }
+        const f0 = frames[Math.min(idx, frames.length - 1)];
+        const f1 = frames[Math.min(idx + 1, frames.length - 1)];
+        const span = Math.max(0.001, f1.t - f0.t);
+        const alpha = clamp((this.runElapsed - f0.t) / span, 0, 1);
+        this.ghostMesh.position.set(
+          f0.x + (f1.x - f0.x) * alpha,
+          f0.y + (f1.y - f0.y) * alpha,
+          f0.z + (f1.z - f0.z) * alpha,
+        );
+        this.ghostMesh.rotation.y = f0.h + (f1.h - f0.h) * alpha;
+      } else if (this.ghostMesh) {
+        this.ghostMesh.visible = false;
+      }
+
+      // Check Finish Line (skipped in Free Roam mode so players can explore freely!)
+      if (this.gameMode !== 'free_roam' && onMainRoad && this.vehicleState.distanceMeters >= this.city.totalMeters) {
+        if (this.bestTimeSeconds === null || this.runElapsed < this.bestTimeSeconds || this.ghostPlayback.length === 0) {
+          saveGhostReplay(this.city.id, this.ghostRecording);
+        }
         this.state = 'gameover';
         this.sound.setEngineRunning(false);
         this.sound.playFinishFanfare();
