@@ -404,8 +404,6 @@ function GameShell() {
         {gameState === 'title' && (
           <StartScreen
             save={save}
-            cameraMode={cameraMode}
-            onCycleCamera={handleCycleCamera}
             isFullscreen={isFullscreen}
             onToggleFullscreen={handleToggleFullscreen}
             onStart={handleStart}
@@ -425,6 +423,8 @@ function GameShell() {
             muted={save.musicMuted && save.sfxMuted}
             controlMode={save.controlMode}
             autoAccelerate={save.autoAccelerate}
+            cameraMode={cameraMode}
+            onCycleCamera={handleCycleCamera}
             isFullscreen={isFullscreen}
             onToggleFullscreen={handleToggleFullscreen}
             onToggleMute={handleToggleMuteAll}

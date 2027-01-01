@@ -14,7 +14,8 @@ export const VEHICLES: VehicleSpec[] = [
       en: 'Balanced desert & highland cruiser with sure-footed grip',
     },
     previewImage: './vehicles/horizon-e4x4.webp',
-    modelUrl: './models/al-sanaani-e4.glb',
+    modelUrl: './models/hypercar-2076.glb',
+    hasExternalModel: true,
     name: {
       ar: 'العولقي E-4X4',
       en: 'Horizon E-4X4',
@@ -50,7 +51,8 @@ export const VEHICLES: VehicleSpec[] = [
       en: 'Low-slung aero coupe built for top speed and controlled drifts',
     },
     previewImage: './vehicles/shibam-gt.webp',
-    modelUrl: './models/shibam-gt.glb',
+    modelUrl: './models/hypercar-2076.glb',
+    hasExternalModel: true,
     name: {
       ar: 'شبام GT-2076',
       en: 'Shibam GT-2076',
@@ -86,7 +88,8 @@ export const VEHICLES: VehicleSpec[] = [
       en: 'Instant electric torque with high-efficiency hyper-boost',
     },
     previewImage: './vehicles/socotra-ev.webp',
-    modelUrl: './models/socotra-ev.glb',
+    modelUrl: './models/hypercar-2076.glb',
+    hasExternalModel: true,
     name: {
       ar: 'سقطرى EV-X',
       en: 'Socotra EV-X',
