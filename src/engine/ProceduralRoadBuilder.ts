@@ -21,6 +21,28 @@ export interface SkyTaxi {
   direction: 1 | -1;
 }
 
+export interface SwayingFoliage {
+  crown: THREE.Object3D;
+  baseRotX: number;
+  baseRotZ: number;
+  phase: number;
+  amplitude: number;
+}
+
+export interface PedestrianAgent {
+  group: THREE.Group;
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
+  leftArm: THREE.Object3D;
+  rightArm: THREE.Object3D;
+  distanceMeters: number;
+  side: 1 | -1;
+  lateralOffset: number;
+  speed: number;
+  direction: 1 | -1;
+  phase: number;
+}
+
 export interface BuiltCityWorld {
   root: THREE.Group;
   curve: THREE.CatmullRomCurve3;
@@ -33,6 +55,8 @@ export interface BuiltCityWorld {
   droneShowGroup: THREE.Group;
   roundaboutMonuments: THREE.Object3D[];
   skyTaxis: SkyTaxi[];
+  swayingFoliage: SwayingFoliage[];
+  pedestrians: PedestrianAgent[];
   dustPoints: THREE.Points;
   dustMaterial: THREE.PointsMaterial;
   emissiveMaterials: THREE.MeshStandardMaterial[];
@@ -65,12 +89,29 @@ function mulberry32(seed: number): () => number {
 export function buildCityWorld(
   city: CityConfig,
   signGen: CanvasSignGenerator,
+  maxAnisotropy = 8,
 ): BuiltCityWorld {
   const rand = mulberry32(207601);
   const root = new THREE.Group();
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
   const emissiveMaterials: THREE.MeshStandardMaterial[] = [];
+
+  const texLoader = new THREE.TextureLoader();
+  const aniso = Math.max(1, Math.min(8, maxAnisotropy));
+  const loadPbrTex = (url: string, rx: number, ry: number, isColor: boolean): THREE.Texture => {
+    const tex = texLoader.load(url);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(rx, ry);
+    tex.anisotropy = aniso;
+    if (isColor) {
+      tex.colorSpace = THREE.SRGBColorSpace;
+    }
+    textures.push(tex);
+    return tex;
+  };
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geos.push(g);
@@ -115,28 +156,37 @@ export function buildCityWorld(
     return city.baseRoadWidth * mult;
   };
 
-  // Shared materials — rich procedural PBR asphalt with subtle specular tire-track sheen
-  const roadTex = signGen.createSolarRoadTexture();
-  const roadBump = signGen.createRoadBumpTexture();
+  // Shared 2076 Photorealistic PBR materials — obsidian smart-solar asphalt & illuminated basalt sidewalks
+  const asphaltAlbedo = loadPbrTex('./textures/asphalt_2076.webp', 2, 130, true);
+  const asphaltNormal = loadPbrTex('./textures/asphalt_2076_normal.webp', 2, 130, false);
   const roadRough = signGen.createRoadRoughnessTexture();
   const roadMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: roadTex,
-      bumpMap: roadBump,
-      bumpScale: 0.085,
+      color: '#d8e2ee',
+      map: asphaltAlbedo,
+      normalMap: asphaltNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
       roughnessMap: roadRough,
-      roughness: 0.92,
-      metalness: 0.34,
-      envMapIntensity: 1.35,
+      roughness: 0.68,
+      metalness: 0.32,
+      envMapIntensity: 1.45,
     }),
   );
 
+  const sidewalkAlbedo = loadPbrTex('./textures/sidewalk_2076.webp', 1, 145, true);
+  const sidewalkNormal = loadPbrTex('./textures/sidewalk_2076_normal.webp', 1, 145, false);
   const curbMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#343a46',
-      roughness: 0.72,
-      metalness: 0.28,
+      color: '#e5dfd5',
+      map: sidewalkAlbedo,
+      normalMap: sidewalkNormal,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      emissive: '#38bdf8',
+      emissiveMap: sidewalkAlbedo,
+      emissiveIntensity: 0.14,
+      roughness: 0.62,
+      metalness: 0.22,
+      envMapIntensity: 1.1,
     }),
   );
   const railGlowGold = trackMat(
@@ -202,6 +252,7 @@ export function buildCityWorld(
 
   const curbLeftPos: number[] = [];
   const curbRightPos: number[] = [];
+  const curbUv: number[] = [];
   const curbIdx: number[] = [];
 
   const groundColNear = new THREE.Color('#6b4f3a');
@@ -237,16 +288,17 @@ export function buildCityWorld(
     roadPos.push(lx, ly, lz, rx, ry, rz);
     roadUv.push(0, tFull, 1, tFull);
 
-    // Raised curb strips (slightly higher than road)
-    const cW = 1.4;
+    // Wide 4.2m raised 2076 basalt-sandstone pedestrian promenades on both sides
+    const cW = 4.2;
     curbLeftPos.push(
-      lx - _right.x * cW, ly + 0.35, lz - _right.z * cW,
-      lx, ly + 0.35, lz,
+      lx - _right.x * cW, ly + 0.32, lz - _right.z * cW,
+      lx, ly + 0.32, lz,
     );
     curbRightPos.push(
-      rx, ly + 0.35, rz,
-      rx + _right.x * cW, ly + 0.35, rz + _right.z * cW,
+      rx, ly + 0.32, rz,
+      rx + _right.x * cW, ly + 0.32, rz + _right.z * cW,
     );
+    curbUv.push(0, tFull, 1, tFull);
 
     // Glowing guardrail strip
     const gOff = halfW + 0.55;
@@ -302,18 +354,57 @@ export function buildCityWorld(
   roadMesh.receiveShadow = true;
   root.add(roadMesh);
 
-  // Curbs
+  // Illuminated 2076 Sidewalk Promenades with PBR UVs
   const cLeftGeo = trackGeo(new THREE.BufferGeometry());
   cLeftGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbLeftPos, 3));
+  cLeftGeo.setAttribute('uv', new THREE.Float32BufferAttribute(curbUv, 2));
   cLeftGeo.setIndex(curbIdx);
   cLeftGeo.computeVertexNormals();
-  root.add(new THREE.Mesh(cLeftGeo, curbMat));
+  const cLeftMesh = new THREE.Mesh(cLeftGeo, curbMat);
+  cLeftMesh.receiveShadow = true;
+  root.add(cLeftMesh);
 
   const cRightGeo = trackGeo(new THREE.BufferGeometry());
   cRightGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbRightPos, 3));
+  cRightGeo.setAttribute('uv', new THREE.Float32BufferAttribute(curbUv, 2));
   cRightGeo.setIndex(curbIdx);
   cRightGeo.computeVertexNormals();
-  root.add(new THREE.Mesh(cRightGeo, curbMat));
+  const cRightMesh = new THREE.Mesh(cRightGeo, curbMat);
+  cRightMesh.receiveShadow = true;
+  root.add(cRightMesh);
+
+  // Futuristic 2076 Smart-Highway Glowing Solar Lane Dashes (center + outer lane guides)
+  const dashGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.04, 4.4));
+  const dashSpacing = 14;
+  const dashCount = Math.floor(curveLength / dashSpacing);
+  const centerDashIM = new THREE.InstancedMesh(dashGeo, railGlowCyan, dashCount);
+  const laneGuideIM = new THREE.InstancedMesh(dashGeo, railGlowGold, dashCount * 2);
+  let lgi = 0;
+  for (let i = 0; i < dashCount; i++) {
+    const meter = i * dashSpacing + 7;
+    const t = Math.min(0.998, meter / curveLength);
+    curve.getPointAt(t, _pt);
+    curve.getTangentAt(t, _tan);
+    _right.crossVectors(_tan, _up).normalize();
+    const yaw = Math.atan2(_tan.x, _tan.z);
+
+    _dummy.position.set(_pt.x, _pt.y + 0.055, _pt.z);
+    _dummy.rotation.set(0, yaw, 0);
+    _dummy.scale.set(1, 1, 1);
+    _dummy.updateMatrix();
+    centerDashIM.setMatrixAt(i, _dummy.matrix);
+
+    const laneOff = roadWidthAt(meter) * 0.25;
+    for (const s of [-1, 1]) {
+      _dummy.position.set(_pt.x + _right.x * laneOff * s, _pt.y + 0.05, _pt.z + _right.z * laneOff * s);
+      _dummy.scale.set(0.65, 1, 0.72);
+      _dummy.updateMatrix();
+      laneGuideIM.setMatrixAt(lgi++, _dummy.matrix);
+    }
+  }
+  centerDashIM.computeBoundingSphere();
+  laneGuideIM.computeBoundingSphere();
+  root.add(centerDashIM, laneGuideIM);
 
   // Glowing side guardrails (double-sided thin energy ribbons)
   const railMatL = trackMat(railGlowGold.clone());
@@ -497,43 +588,52 @@ export function buildCityWorld(
   lampsIM.computeBoundingSphere();
   root.add(polesIM, armsIM, lampsIM);
 
-  // 4. INSTANCED NEO-HERITAGE YEMENI BUILDINGS (STONE, TERRACOTTA, NEO-GLASS WITH QAMARIYAHS)
+  // 4. INSTANCED 2076 NEO-HERITAGE YEMENI SKYSCRAPERS (PHOTOREALISTIC PBR ALBEDO + NORMAL RELIEF)
+  const facade2076Albedo = loadPbrTex('./textures/facade_2076.webp', 1.6, 2.6, true);
+  const facade2076Normal = loadPbrTex('./textures/facade_2076_normal.webp', 1.6, 2.6, false);
   const facadeStone = signGen.createSanaaFacadeTexture('stone');
   const facadeTerra = signGen.createSanaaFacadeTexture('terracotta');
-  const facadeNeo = signGen.createSanaaFacadeTexture('glass_neo');
 
   const bldgMatStone = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: facadeStone,
-      roughness: 0.72,
-      metalness: 0.12,
+      color: '#f7efe3',
+      map: facade2076Albedo,
+      normalMap: facade2076Normal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughness: 0.52,
+      metalness: 0.28,
+      envMapIntensity: 1.2,
       emissive: '#ffb84d',
       emissiveMap: facadeStone,
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.34,
     }),
   );
   const bldgMatTerra = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: facadeTerra,
-      roughness: 0.7,
-      metalness: 0.1,
+      color: '#e8b99c',
+      map: facade2076Albedo,
+      normalMap: facade2076Normal,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      roughness: 0.56,
+      metalness: 0.24,
+      envMapIntensity: 1.15,
       emissive: '#ff944d',
       emissiveMap: facadeTerra,
-      emissiveIntensity: 0.24,
+      emissiveIntensity: 0.36,
     }),
   );
   const bldgMatNeo = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: facadeNeo,
-      roughness: 0.2,
-      metalness: 0.78,
-      envMapIntensity: 1.4,
+      color: '#dbeafe',
+      map: facade2076Albedo,
+      normalMap: facade2076Normal,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughness: 0.24,
+      metalness: 0.68,
+      envMapIntensity: 1.55,
       emissive: '#38bdf8',
-      emissiveMap: facadeNeo,
-      emissiveIntensity: 0.38,
+      emissiveMap: facade2076Albedo,
+      emissiveIntensity: 0.44,
     }),
   );
   const storefrontTex = signGen.createGroundStorefrontTexture();
@@ -742,66 +842,222 @@ export function buildCityWorld(
     root.add(bg);
   });
 
-  // 5. INSTANCED TREES (PALM / ECO-PARK ACACIA)
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 4.6, 5));
-  const crownGeo = trackGeo(new THREE.DodecahedronGeometry(2.1, 0));
-  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.92 }));
-  const crownMat = trackMat(new THREE.MeshStandardMaterial({ color: '#2d7a4a', roughness: 0.85, flatShading: true }));
+  // 5. REALISTIC SWAYING 2076 YEMENI DATE PALMS & BIO-SOLAR CANOPY TREES
+  const swayingFoliage: SwayingFoliage[] = [];
+  const palmTrunkLowGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.36, 3.0, 7));
+  const palmTrunkTopGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.24, 3.2, 7));
+  const palmFrondGeo = trackGeo(new THREE.ConeGeometry(0.46, 3.3, 4));
+  palmFrondGeo.scale(1, 1, 0.22);
+  palmFrondGeo.translate(0, 1.45, 0);
 
-  const treeCoords: Array<{ x: number; y: number; z: number; s: number }> = [];
-  for (let meter = 35; meter < city.totalMeters - 40; meter += 30) {
+  const solarTreeTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.28, 4.6, 6));
+  const solarCanopyGeo = trackGeo(new THREE.CylinderGeometry(2.4, 1.1, 0.55, 6));
+  const solarRingGeo = trackGeo(new THREE.TorusGeometry(2.25, 0.07, 6, 6));
+
+  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: '#6b4d37', roughness: 0.9, metalness: 0.05 }));
+  const palmFrondMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#2e7d47',
+      roughness: 0.65,
+      metalness: 0.08,
+      emissive: '#10b981',
+      emissiveIntensity: 0.12,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const solarCanopyMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#0e7490',
+      emissive: '#06b6d4',
+      emissiveIntensity: 0.52,
+      roughness: 0.18,
+      metalness: 0.65,
+      clearcoat: 0.8,
+      transparent: true,
+      opacity: 0.88,
+    }),
+  );
+
+  const treeCoords: Array<{ x: number; y: number; z: number; s: number; isSolar: boolean }> = [];
+  for (let meter = 38; meter < city.totalMeters - 45; meter += 36) {
     const t = Math.min(0.999, meter / curveLength);
     curve.getPointAt(t, _pt);
     curve.getTangentAt(t, _tan);
     _right.crossVectors(_tan, _up).normalize();
     const halfW = roadWidthAt(meter) * 0.5;
     for (const side of [-1, 1]) {
-      if (rand() < 0.38 && !(meter > 900 && meter < 1160 && side === 1)) continue;
-      const dist = halfW + 5.8 + rand() * 4.5;
+      if (rand() < 0.32 && !(meter > 900 && meter < 1160 && side === 1)) continue;
+      const dist = halfW + 5.6 + rand() * 3.8;
       treeCoords.push({
         x: _pt.x + _right.x * dist * side,
         y: _pt.y,
         z: _pt.z + _right.z * dist * side,
-        s: 0.82 + rand() * 0.48,
+        s: 0.88 + rand() * 0.36,
+        isSolar: rand() < 0.32 && !(meter > 900 && meter < 1160),
       });
     }
   }
-  // Extra lush grove in Al-Sabeen Eco-Park (right side, 900m - 1140m)
-  for (let g = 0; g < 36; g++) {
+  // Lush date palm & bio-solar grove in Al-Sabeen Eco-Park (right side, 900m - 1140m)
+  for (let g = 0; g < 26; g++) {
     const meter = 900 + rand() * 240;
     const t = Math.min(0.999, meter / curveLength);
     curve.getPointAt(t, _pt);
     curve.getTangentAt(t, _tan);
     _right.crossVectors(_tan, _up).normalize();
-    const dist = roadWidthAt(meter) * 0.5 + 8 + rand() * 34;
+    const dist = roadWidthAt(meter) * 0.5 + 8 + rand() * 32;
     treeCoords.push({
       x: _pt.x + _right.x * dist,
       y: _pt.y,
       z: _pt.z + _right.z * dist,
-      s: 0.9 + rand() * 0.65,
+      s: 0.92 + rand() * 0.55,
+      isSolar: g % 4 === 0,
     });
   }
 
-  const trunksIM = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCoords.length);
-  const crownsIM = new THREE.InstancedMesh(crownGeo, crownMat, treeCoords.length);
-  treeCoords.forEach((tc, i) => {
-    _dummy.position.set(tc.x, tc.y + 2.3 * tc.s, tc.z);
-    _dummy.rotation.set(0, rand() * Math.PI, 0);
-    _dummy.scale.set(tc.s, tc.s, tc.s);
-    _dummy.updateMatrix();
-    trunksIM.setMatrixAt(i, _dummy.matrix);
+  treeCoords.forEach((tc, idx) => {
+    const tg = new THREE.Group();
+    tg.position.set(tc.x, tc.y, tc.z);
+    tg.scale.setScalar(tc.s);
+    tg.rotation.y = rand() * Math.PI * 2;
 
-    _dummy.position.set(tc.x, tc.y + 5.0 * tc.s, tc.z);
-    _dummy.scale.set(tc.s * 1.15, tc.s * 0.72, tc.s * 1.15);
-    _dummy.updateMatrix();
-    crownsIM.setMatrixAt(i, _dummy.matrix);
+    if (tc.isSolar) {
+      const trunk = new THREE.Mesh(solarTreeTrunkGeo, darkMetalMat);
+      trunk.position.y = 2.3;
+      tg.add(trunk);
 
-    _color.setHSL(0.36 + (rand() - 0.5) * 0.05, 0.45, 0.28 + rand() * 0.12);
-    crownsIM.setColorAt(i, _color);
+      const canopyPivot = new THREE.Group();
+      canopyPivot.position.y = 4.75;
+      const canopy = new THREE.Mesh(solarCanopyGeo, solarCanopyMat);
+      const ring = new THREE.Mesh(solarRingGeo, railGlowGold);
+      ring.rotation.x = Math.PI * 0.5;
+      ring.position.y = 0.22;
+      canopyPivot.add(canopy, ring);
+      tg.add(canopyPivot);
+
+      swayingFoliage.push({
+        crown: canopyPivot,
+        baseRotX: 0,
+        baseRotZ: 0,
+        phase: idx * 0.73,
+        amplitude: 0.035,
+      });
+    } else {
+      const lean = 0.06 + rand() * 0.08;
+      const lower = new THREE.Mesh(palmTrunkLowGeo, trunkMat);
+      lower.position.y = 1.5;
+      lower.rotation.z = lean;
+      tg.add(lower);
+
+      const upper = new THREE.Mesh(palmTrunkTopGeo, trunkMat);
+      upper.position.set(-Math.sin(lean) * 2.9, 4.45, 0);
+      upper.rotation.z = lean * 1.45;
+      tg.add(upper);
+
+      const crownPivot = new THREE.Group();
+      crownPivot.position.set(-Math.sin(lean) * 5.2, 5.95, 0);
+
+      // 7 arching 3D palm fronds radiating around the crown
+      const frondCount = 7;
+      for (let f = 0; f < frondCount; f++) {
+        const angle = (f / frondCount) * Math.PI * 2 + rand() * 0.25;
+        const frondPivot = new THREE.Group();
+        frondPivot.rotation.y = angle;
+        const frond = new THREE.Mesh(palmFrondGeo, palmFrondMat);
+        frond.rotation.x = 0.92 + (f % 2) * 0.22;
+        frondPivot.add(frond);
+        crownPivot.add(frondPivot);
+      }
+      // Warm bio-luminescent date cluster core
+      const core = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.32, 6, 6)), railGlowGold);
+      core.position.y = -0.15;
+      crownPivot.add(core);
+      tg.add(crownPivot);
+
+      swayingFoliage.push({
+        crown: crownPivot,
+        baseRotX: 0,
+        baseRotZ: lean * 0.5,
+        phase: idx * 0.91,
+        amplitude: 0.085,
+      });
+    }
+
+    root.add(tg);
   });
-  trunksIM.computeBoundingSphere();
-  crownsIM.computeBoundingSphere();
-  root.add(trunksIM, crownsIM);
+
+  // 5B. ANIMATED 2076 FUTURISTIC PEDESTRIANS WALKING ON ILLUMINATED SIDEWALKS
+  const pedestrians: PedestrianAgent[] = [];
+  const pedHeadGeo = trackGeo(new THREE.SphereGeometry(0.18, 8, 8));
+  const pedTorsoGeo = trackGeo(new THREE.CylinderGeometry(0.21, 0.28, 0.88, 7));
+  const pedCollarGeo = trackGeo(new THREE.TorusGeometry(0.19, 0.03, 6, 10));
+  const pedLimbGeo = trackGeo(new THREE.CylinderGeometry(0.065, 0.055, 0.72, 6));
+  pedLimbGeo.translate(0, -0.34, 0);
+
+  const pedSkinMat = trackMat(new THREE.MeshStandardMaterial({ color: '#c68e66', roughness: 0.78 }));
+  const pedAttireMats = [
+    trackMat(new THREE.MeshStandardMaterial({ color: '#f3ede2', roughness: 0.65, metalness: 0.08 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.52, metalness: 0.25 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.55, metalness: 0.22 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#d6c3a5', roughness: 0.68, metalness: 0.1 })),
+  ];
+  const pedAccentMats = [railGlowCyan, railGlowGold];
+
+  const pedestrianCount = 28;
+  for (let p = 0; p < pedestrianCount; p++) {
+    const pg = new THREE.Group();
+    const robeMat = pedAttireMats[p % pedAttireMats.length];
+    const accentMat = pedAccentMats[p % pedAccentMats.length];
+
+    const torso = new THREE.Mesh(pedTorsoGeo, robeMat);
+    torso.position.y = 1.12;
+    pg.add(torso);
+
+    const collar = new THREE.Mesh(pedCollarGeo, accentMat);
+    collar.rotation.x = Math.PI * 0.5;
+    collar.position.y = 1.54;
+    pg.add(collar);
+
+    const head = new THREE.Mesh(pedHeadGeo, pedSkinMat);
+    head.position.y = 1.75;
+    pg.add(head);
+
+    // Subtle Yemeni 2076 futuristic headwear / shawl ring on half the pedestrians
+    if (p % 2 === 0) {
+      const turban = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.19, 0.21, 0.14, 8)), robeMat);
+      turban.position.y = 1.88;
+      pg.add(turban);
+    }
+
+    const leftLeg = new THREE.Mesh(pedLimbGeo, darkMetalMat);
+    leftLeg.position.set(-0.11, 0.72, 0);
+    const rightLeg = new THREE.Mesh(pedLimbGeo, darkMetalMat);
+    rightLeg.position.set(0.11, 0.72, 0);
+
+    const leftArm = new THREE.Mesh(pedLimbGeo, robeMat);
+    leftArm.position.set(-0.27, 1.48, 0);
+    leftArm.scale.set(0.82, 0.84, 0.82);
+    const rightArm = new THREE.Mesh(pedLimbGeo, robeMat);
+    rightArm.position.set(0.27, 1.48, 0);
+    rightArm.scale.set(0.82, 0.84, 0.82);
+
+    pg.add(leftLeg, rightLeg, leftArm, rightArm);
+    root.add(pg);
+
+    const startMeter = 65 + (p / pedestrianCount) * (city.totalMeters - 150);
+    pedestrians.push({
+      group: pg,
+      leftLeg,
+      rightLeg,
+      leftArm,
+      rightArm,
+      distanceMeters: startMeter,
+      side: p % 2 === 0 ? 1 : -1,
+      lateralOffset: 1.9 + (p % 3) * 0.68,
+      speed: 1.35 + (p % 4) * 0.25,
+      direction: p % 3 === 0 ? -1 : 1,
+      phase: p * 1.37,
+    });
+  }
 
   // 6. BILINGUAL PROCEDURAL SHOP SIGNS ALONG THE CORRIDOR
   const signPostGeo = trackGeo(new THREE.CylinderGeometry(0.16, 0.2, 6.2, 6));
@@ -1347,6 +1603,8 @@ export function buildCityWorld(
     droneShowGroup,
     roundaboutMonuments,
     skyTaxis,
+    swayingFoliage,
+    pedestrians,
     dustPoints,
     dustMaterial,
     emissiveMaterials,
@@ -1360,6 +1618,7 @@ export function buildCityWorld(
     dispose: () => {
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
+      textures.forEach((t) => t.dispose());
     },
   };
 }

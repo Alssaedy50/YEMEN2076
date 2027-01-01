@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   CityConfig,
   GameState,
@@ -80,6 +84,9 @@ export class SceneManager {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private useComposer = false;
   private skyMat: THREE.ShaderMaterial;
   private skyDome: THREE.Mesh;
   private sunLight: THREE.DirectionalLight;
@@ -299,9 +306,24 @@ export class SceneManager {
     this.scene.add(this.sunLight.target);
 
     // Build procedural textures, city world, player SUV, traffic AI & particle pool
-    this.signGen = new CanvasSignGenerator(this.renderer.capabilities.getMaxAnisotropy());
-    this.world = buildCityWorld(this.city, this.signGen);
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.signGen = new CanvasSignGenerator(maxAniso);
+    this.world = buildCityWorld(this.city, this.signGen, maxAniso);
     this.scene.add(this.world.root);
+
+    // Cinematic Selective Bloom post-processing pipeline (Medium/High GPU only)
+    if (!this.isSoftwareGl) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        0.38,
+        0.46,
+        0.82,
+      );
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    }
 
     this.contactShadowTex = this.signGen.createContactShadowTexture();
     this.player = buildPlayerSUV(this.vehicleSpec, this.contactShadowTex);
@@ -330,8 +352,7 @@ export class SceneManager {
     }
 
     // Paint initial frame synchronously so the canvas is never blank on mount
-    this.skyDome.position.copy(this.camera.position);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
 
     // Responsive ResizeObserver
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -388,6 +409,9 @@ export class SceneManager {
     this.world.skyTaxis.forEach((taxi, idx) => {
       taxi.mesh.visible = !isLow || idx % 3 === 0;
     });
+    this.world.pedestrians.forEach((ped, idx) => {
+      ped.group.visible = !isLow || idx % 2 === 0;
+    });
     this.player.headlightCones.forEach((cone) => {
       cone.visible = !isLow;
     });
@@ -395,6 +419,18 @@ export class SceneManager {
       this.player.tireTrails.forEach((tr) => {
         tr.visible = false;
       });
+    }
+
+    // Selective Bloom enabled on Medium/High hardware WebGL; bypassed on Low/Software for 60 FPS
+    this.useComposer = !this.isSoftwareGl && !isLow && this.composer !== null;
+    if (this.composer && this.bloomPass) {
+      this.bloomPass.strength = isMed ? 0.26 : 0.4;
+      this.bloomPass.radius = isMed ? 0.36 : 0.48;
+      this.bloomPass.threshold = 0.82;
+      const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+      const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
     }
 
     this.camera.updateProjectionMatrix();
@@ -799,6 +835,48 @@ export class SceneManager {
       taxi.mesh.rotation.z = Math.cos(this.elapsedReal * 0.48 + taxi.phase) * -0.14;
     }
 
+    // Gentle highland breeze swaying 2076 Yemeni date palms & solar canopy trees
+    for (const fol of this.world.swayingFoliage) {
+      const sway = Math.sin(this.elapsedReal * 1.45 + fol.phase) * fol.amplitude;
+      fol.crown.rotation.z = fol.baseRotZ + sway;
+      fol.crown.rotation.x = fol.baseRotX + Math.cos(this.elapsedReal * 1.1 + fol.phase) * (fol.amplitude * 0.55);
+    }
+
+    // Articulated 2076 futuristic pedestrians walking naturally along both illuminated sidewalks
+    const minPedMeter = 55;
+    const maxPedMeter = Math.max(120, this.city.totalMeters - 75);
+    const pedSpan = maxPedMeter - minPedMeter;
+    for (const ped of this.world.pedestrians) {
+      if (!ped.group.visible) continue;
+      ped.distanceMeters += ped.speed * ped.direction * dt;
+      if (ped.distanceMeters > maxPedMeter) {
+        ped.distanceMeters -= pedSpan;
+      } else if (ped.distanceMeters < minPedMeter) {
+        ped.distanceMeters += pedSpan;
+      }
+      const pNorm = clamp(ped.distanceMeters / this.world.curveLength, 0.002, 0.998);
+      this.world.curve.getPointAt(pNorm, _monoPos);
+      this.world.curve.getTangentAt(pNorm, _monoLook);
+      _right.crossVectors(_monoLook, _up).normalize();
+
+      const sideDist = this.world.roadWidthAt(ped.distanceMeters) * 0.5 + ped.lateralOffset;
+      const stride = this.elapsedReal * (ped.speed * 3.8) + ped.phase;
+      const swing = Math.sin(stride) * 0.46;
+      const bob = Math.abs(Math.cos(stride)) * 0.055;
+
+      ped.group.position.copy(_monoPos).addScaledVector(_right, sideDist * ped.side);
+      ped.group.position.y += 0.34 + bob;
+      ped.group.lookAt(
+        ped.group.position.x + _monoLook.x * ped.direction * 8,
+        ped.group.position.y,
+        ped.group.position.z + _monoLook.z * ped.direction * 8,
+      );
+      ped.leftLeg.rotation.x = swing;
+      ped.rightLeg.rotation.x = -swing;
+      ped.leftArm.rotation.x = -swing * 0.72;
+      ped.rightArm.rotation.x = swing * 0.72;
+    }
+
     // Gentle vertical drift for floating golden sunset dust motes
     if (this.world.dustPoints.visible) {
       this.world.dustPoints.position.y = Math.sin(this.elapsedReal * 0.35) * 0.85;
@@ -1097,8 +1175,7 @@ export class SceneManager {
       this.camera.lookAt(center.x, center.y + 9, center.z - 12);
     }
 
-    this.skyDome.position.copy(this.camera.position);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
     this.scheduleNextFrame();
   };
 
@@ -1167,6 +1244,15 @@ export class SceneManager {
     });
   }
 
+  private renderFrame(): void {
+    this.skyDome.position.copy(this.camera.position);
+    if (this.useComposer && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
   private handleResize(): void {
     const w = Math.max(1, this.container.clientWidth || window.innerWidth);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight);
@@ -1176,9 +1262,12 @@ export class SceneManager {
     }
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(w, h);
+    }
     if (!this.disposed) {
-      this.skyDome.position.copy(this.camera.position);
-      this.renderer.render(this.scene, this.camera);
+      this.renderFrame();
     }
   }
 
@@ -1194,6 +1283,9 @@ export class SceneManager {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
+    this.composer?.dispose();
+    this.composer = null;
+    this.bloomPass = null;
     this.glbVehicle?.dispose();
     this.glbVehicle = null;
     this.world.dispose();
