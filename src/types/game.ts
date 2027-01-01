@@ -39,6 +39,21 @@ export interface LandmarkNode {
   hasEcoPark?: boolean;
   hasJumpRamp?: boolean;
   roundaboutRadius?: number;
+  /** Optional 3D world coordinates for landmarks situated on geographic branch boulevards */
+  worldPos?: { x: number; z: number };
+  branchId?: string;
+}
+
+export interface RoadBranchConfig {
+  id: string;
+  name: LocalizedText;
+  roadWidth: number;
+  accentColor: string;
+  controlPoints: RoadPoint[];
+  /** Main-road meter where the branch exits (left guardrail opens here) */
+  exitJunctionMeter: number;
+  /** Main-road meter where the branch rejoins (left guardrail opens here) */
+  rejoinJunctionMeter: number;
 }
 
 export interface ShopSignSpec {
@@ -96,6 +111,7 @@ export interface CityConfig {
   targetTimeSeconds: number;
   parSpeedKmh: number;
   controlPoints: RoadPoint[];
+  branches?: RoadBranchConfig[];
   landmarks: LandmarkNode[];
   shopSigns: ShopSignSpec[];
   jumpRamps: JumpRampSpec[];
@@ -194,6 +210,11 @@ export interface HudSnapshot {
   damageFlash: number;
   wrongSideWarning: boolean;
   isAirborne: boolean;
+  worldX: number;
+  worldZ: number;
+  headingRad: number;
+  currentRoadName: LocalizedText;
+  isReversing: boolean;
 }
 
 export interface RunSummary {

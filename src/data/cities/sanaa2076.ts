@@ -165,6 +165,31 @@ export const SANAA_2076: CityConfig = {
     { x: 0, y: 0.5, z: -2200, widthMultiplier: 1.4 },
     { x: 0, y: 0.5, z: -2320, widthMultiplier: 1.4 },
   ],
+  branches: [
+    {
+      id: 'hadda-west-2076',
+      name: {
+        ar: 'شارع حدة 2076',
+        en: 'Hadda Boulevard 2076',
+      },
+      roadWidth: 18,
+      accentColor: '#38bdf8',
+      exitJunctionMeter: 1000,
+      rejoinJunctionMeter: 1550,
+      controlPoints: [
+        // Smooth West exit from Al-Sabeen Square
+        { x: 24, y: 0, z: -1000 },
+        { x: -35, y: 0.2, z: -1018 },
+        { x: -125, y: 0.5, z: -1080 },
+        // Hadda Commercial & Diplomatic Sky-Plaza 2076 (West apex)
+        { x: -205, y: 0.8, z: -1240 },
+        { x: -180, y: 0.4, z: -1410 },
+        { x: -110, y: -0.3, z: -1515 },
+        // Seamless rejoin into Al-Misbahi Roundabout
+        { x: -42, y: -0.8, z: -1550 },
+      ],
+    },
+  ],
   landmarks: [
     {
       id: 'hizyaz-gate',
@@ -218,6 +243,23 @@ export const SANAA_2076: CityConfig = {
       hasHospital: true,
       hasEcoPark: true,
       hasMonorailStation: true,
+    },
+    {
+      id: 'hadda-boulevard',
+      meter: 1260,
+      type: 'hub',
+      name: {
+        ar: 'شارع وساحة حدة 2076',
+        en: 'Hadda Boulevard 2076',
+      },
+      subtitle: {
+        ar: 'البوليفارد الغربي الذكي · الأبراج الزجاجية والحدائق المعلقة',
+        en: 'West Smart Boulevard · Glass Towers & Sky Gardens',
+      },
+      accentColor: '#38bdf8',
+      triggerRadius: 55,
+      branchId: 'hadda-west-2076',
+      worldPos: { x: -205, z: -1240 },
     },
     {
       id: 'al-misbahi',

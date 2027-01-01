@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CityConfig, LandmarkNode } from '../types/game';
+import { CityConfig, LandmarkNode, LocalizedText } from '../types/game';
 import { CanvasSignGenerator } from './CanvasSignGenerator';
 
 export interface EnergyOrb {
@@ -43,11 +43,19 @@ export interface PedestrianAgent {
   phase: number;
 }
 
+export interface BuiltBranchRoad {
+  id: string;
+  name: LocalizedText;
+  curve: THREE.CatmullRomCurve3;
+  roadWidth: number;
+}
+
 export interface BuiltCityWorld {
   root: THREE.Group;
   curve: THREE.CatmullRomCurve3;
   curveLength: number;
   roadWidthAt: (meter: number) => number;
+  branches: BuiltBranchRoad[];
   orbs: EnergyOrb[];
   monorailTrain: THREE.Group;
   monorailCurve: THREE.CatmullRomCurve3;
@@ -248,7 +256,8 @@ export function buildCityWorld(
 
   const railLeftPos: number[] = [];
   const railRightPos: number[] = [];
-  const railIdx: number[] = [];
+  const railLeftIdx: number[] = [];
+  const railRightIdx: number[] = [];
 
   const curbLeftPos: number[] = [];
   const curbRightPos: number[] = [];
@@ -333,7 +342,15 @@ export function buildCityWorld(
       const b = i * 2;
       roadIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
       curbIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
-      railIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+      const isLeftJunctionGap = (city.branches ?? []).some(
+        (br) =>
+          Math.abs(meter - br.exitJunctionMeter) < 38 ||
+          Math.abs(meter - br.rejoinJunctionMeter) < 38,
+      );
+      if (!isLeftJunctionGap) {
+        railLeftIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+      }
+      railRightIdx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
 
       const tb = i * 6;
       for (let j = 0; j < 5; j++) {
@@ -414,13 +431,13 @@ export function buildCityWorld(
 
   const rLeftGeo = trackGeo(new THREE.BufferGeometry());
   rLeftGeo.setAttribute('position', new THREE.Float32BufferAttribute(railLeftPos, 3));
-  rLeftGeo.setIndex(railIdx);
+  rLeftGeo.setIndex(railLeftIdx);
   rLeftGeo.computeVertexNormals();
   root.add(new THREE.Mesh(rLeftGeo, railMatL));
 
   const rRightGeo = trackGeo(new THREE.BufferGeometry());
   rRightGeo.setAttribute('position', new THREE.Float32BufferAttribute(railRightPos, 3));
-  rRightGeo.setIndex(railIdx);
+  rRightGeo.setIndex(railRightIdx);
   rRightGeo.computeVertexNormals();
   root.add(new THREE.Mesh(rRightGeo, railMatR));
 
@@ -670,9 +687,10 @@ export function buildCityWorld(
     const yaw = Math.atan2(_tan.x, _tan.z);
 
     for (const side of [-1, 1]) {
-      // Skip right side at Al-Sabeen Eco-Park & left side directly at Hospital pad
+      // Skip right side at Al-Sabeen Eco-Park & left side at Hospital pad and West Hadda junctions
       if (meter > 920 && meter < 1130 && side === 1) continue;
       if (meter > 930 && meter < 1100 && side === -1) continue;
+      if (meter > 1475 && meter < 1615 && side === -1) continue;
       // Extra heritage density near Bab Al-Yemen!
       const isHeritage = meter > 1920;
       const isHub = meter > 1350 && meter < 1720;
@@ -1591,11 +1609,225 @@ export function buildCityWorld(
   const dustPoints = new THREE.Points(dustGeo, dustMaterial);
   root.add(dustPoints);
 
+  // 13. REAL GEOGRAPHIC BRANCH BOULEVARDS (WEST HADDA BOULEVARD 2076) + DIRECTIONAL GANTRY
+  const builtBranches: BuiltBranchRoad[] = [];
+  for (const br of city.branches ?? []) {
+    const brPts = br.controlPoints.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+    const brCurve = new THREE.CatmullRomCurve3(brPts, false, 'catmullrom', 0.4);
+    const brLen = brCurve.getLength();
+    builtBranches.push({
+      id: br.id,
+      name: br.name,
+      curve: brCurve,
+      roadWidth: br.roadWidth,
+    });
+
+    const brSegs = 80;
+    const brRoadPos: number[] = [];
+    const brRoadUv: number[] = [];
+    const brRoadIdx: number[] = [];
+    const brCurbLPos: number[] = [];
+    const brCurbRPos: number[] = [];
+    const brCurbUv: number[] = [];
+    const brCurbIdx: number[] = [];
+    const brHalfW = br.roadWidth * 0.5;
+    const brCurbW = 3.4;
+
+    for (let i = 0; i <= brSegs; i++) {
+      const t = i / brSegs;
+      brCurve.getPointAt(t, _pt);
+      brCurve.getTangentAt(t, _tan);
+      _right.crossVectors(_tan, _up).normalize();
+
+      const lx = _pt.x - _right.x * brHalfW;
+      const ly = _pt.y + 0.04;
+      const lz = _pt.z - _right.z * brHalfW;
+      const rx = _pt.x + _right.x * brHalfW;
+      const ry = _pt.y + 0.04;
+      const rz = _pt.z + _right.z * brHalfW;
+
+      brRoadPos.push(lx, ly, lz, rx, ry, rz);
+      brRoadUv.push(0, t * 0.45, 1, t * 0.45);
+
+      brCurbLPos.push(lx - _right.x * brCurbW, ly + 0.3, lz - _right.z * brCurbW, lx, ly + 0.3, lz);
+      brCurbRPos.push(rx, ly + 0.3, rz, rx + _right.x * brCurbW, ly + 0.3, rz + _right.z * brCurbW);
+      brCurbUv.push(0, t * 0.45, 1, t * 0.45);
+
+      if (i < brSegs) {
+        const b = i * 2;
+        brRoadIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        // Keep curbs clear at junction mouths
+        const distAlong = t * brLen;
+        if (distAlong > 36 && distAlong < brLen - 36) {
+          brCurbIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        }
+      }
+    }
+
+    const brRoadGeo = trackGeo(new THREE.BufferGeometry());
+    brRoadGeo.setAttribute('position', new THREE.Float32BufferAttribute(brRoadPos, 3));
+    brRoadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(brRoadUv, 2));
+    brRoadGeo.setIndex(brRoadIdx);
+    brRoadGeo.computeVertexNormals();
+    const brRoadMesh = new THREE.Mesh(brRoadGeo, roadMat);
+    brRoadMesh.receiveShadow = true;
+    root.add(brRoadMesh);
+
+    const brCurbLGeo = trackGeo(new THREE.BufferGeometry());
+    brCurbLGeo.setAttribute('position', new THREE.Float32BufferAttribute(brCurbLPos, 3));
+    brCurbLGeo.setAttribute('uv', new THREE.Float32BufferAttribute(brCurbUv, 2));
+    brCurbLGeo.setIndex(brCurbIdx);
+    brCurbLGeo.computeVertexNormals();
+    root.add(new THREE.Mesh(brCurbLGeo, curbMat));
+
+    const brCurbRGeo = trackGeo(new THREE.BufferGeometry());
+    brCurbRGeo.setAttribute('position', new THREE.Float32BufferAttribute(brCurbRPos, 3));
+    brCurbRGeo.setAttribute('uv', new THREE.Float32BufferAttribute(brCurbUv, 2));
+    brCurbRGeo.setIndex(brCurbIdx);
+    brCurbRGeo.computeVertexNormals();
+    root.add(new THREE.Mesh(brCurbRGeo, curbMat));
+
+    // Glowing cyan center lane dashes & futuristic buildings along Hadda Boulevard 2076
+    const brDashCount = Math.floor((brLen - 60) / 16);
+    if (brDashCount > 0) {
+      const brDashIM = new THREE.InstancedMesh(dashGeo, railGlowCyan, brDashCount);
+      for (let i = 0; i < brDashCount; i++) {
+        const t = Math.min(0.97, (30 + i * 16) / brLen);
+        brCurve.getPointAt(t, _pt);
+        brCurve.getTangentAt(t, _tan);
+        const yaw = Math.atan2(_tan.x, _tan.z);
+        _dummy.position.set(_pt.x, _pt.y + 0.075, _pt.z);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        brDashIM.setMatrixAt(i, _dummy.matrix);
+      }
+      brDashIM.computeBoundingSphere();
+      root.add(brDashIM);
+    }
+
+    // Diplomatic & commercial 2076 Neo-Heritage towers flanking Hadda Boulevard
+    for (let m = 75; m < brLen - 75; m += 42) {
+      const t = m / brLen;
+      brCurve.getPointAt(t, _pt);
+      brCurve.getTangentAt(t, _tan);
+      _right.crossVectors(_tan, _up).normalize();
+      const yaw = Math.atan2(_tan.x, _tan.z);
+      for (const side of [-1, 1]) {
+        const bx = _pt.x + _right.x * (brHalfW + 13.5) * side;
+        const bz = _pt.z + _right.z * (brHalfW + 13.5) * side;
+        const h = 22 + rand() * 26;
+        const w = 10 + rand() * 6;
+        const d = 10 + rand() * 6;
+        const tower = new THREE.Mesh(bldgGeo, side === -1 ? bldgMatNeo : bldgMatStone);
+        tower.position.set(bx, _pt.y + h * 0.5 - 0.4, bz);
+        tower.rotation.y = yaw;
+        tower.scale.set(w, h, d);
+        root.add(tower);
+
+        const cap = new THREE.Mesh(bldgGeo, railGlowCyan);
+        cap.position.set(bx, _pt.y + h - 0.2, bz);
+        cap.rotation.y = yaw;
+        cap.scale.set(w * 1.04, 0.35, d * 1.04);
+        root.add(cap);
+      }
+    }
+
+    // Hadda Sky-Plaza 2076 Landmark Arch & Floating Star Monument at midpoint
+    brCurve.getPointAt(0.5, _pt);
+    brCurve.getTangentAt(0.5, _tan);
+    const plazaGroup = new THREE.Group();
+    plazaGroup.position.copy(_pt);
+    plazaGroup.lookAt(_pt.x - _tan.x * 10, _pt.y, _pt.z - _tan.z * 10);
+    const haddaArchTex = signGen.createShopSign(
+      'شارع وساحة حدة 2076',
+      'HADDA BOULEVARD 2076',
+      '#38bdf8',
+      '#0b192c',
+    );
+    const haddaArchMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: haddaArchTex,
+        emissive: '#38bdf8',
+        emissiveMap: haddaArchTex,
+        emissiveIntensity: 0.9,
+        roughness: 0.3,
+      }),
+    );
+    const archSpan = br.roadWidth + 8;
+    const archPillarGeo = trackGeo(new THREE.BoxGeometry(1.6, 13, 1.8));
+    for (const s of [-1, 1]) {
+      const pMesh = new THREE.Mesh(archPillarGeo, darkMetalMat);
+      pMesh.position.set(s * (archSpan * 0.5), 6.5, 0);
+      plazaGroup.add(pMesh);
+    }
+    const archBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(archSpan + 1.8, 3.0, 1.2)), [
+      darkMetalMat,
+      darkMetalMat,
+      darkMetalMat,
+      darkMetalMat,
+      haddaArchMat,
+      haddaArchMat,
+    ]);
+    archBeam.position.set(0, 13.4, 0);
+    plazaGroup.add(archBeam);
+
+    const haddaStar = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(2.1, 0)), railGlowCyan);
+    haddaStar.position.set(0, 17.5, 0);
+    plazaGroup.add(haddaStar);
+    roundaboutMonuments.push(haddaStar);
+    root.add(plazaGroup);
+
+    // Overhead Directional Highway Gantry just before the West Exit (Al-Sabeen Split)
+    const gantryMeter = Math.max(40, br.exitJunctionMeter - 72);
+    const gT = Math.min(0.99, gantryMeter / curveLength);
+    curve.getPointAt(gT, _pt);
+    curve.getTangentAt(gT, _tan);
+    const gantryGroup = new THREE.Group();
+    gantryGroup.position.copy(_pt);
+    gantryGroup.lookAt(_pt.x - _tan.x * 10, _pt.y, _pt.z - _tan.z * 10);
+
+    const gSpan = roadWidthAt(gantryMeter) + 6;
+    const gSignTex = signGen.createShopSign(
+      '↑ باب اليمن والسبعين  |  ← شارع حدة 2076',
+      '↑ BAB AL-YEMEN   |   ← HADDA BLVD 2076',
+      '#fbbf24',
+      '#0b1320',
+    );
+    const gSignMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: gSignTex,
+        emissive: '#fbbf24',
+        emissiveMap: gSignTex,
+        emissiveIntensity: 0.78,
+        roughness: 0.3,
+      }),
+    );
+    const gPillarGeo = trackGeo(new THREE.CylinderGeometry(0.42, 0.55, 11.5, 8));
+    for (const s of [-1, 1]) {
+      const gp = new THREE.Mesh(gPillarGeo, darkMetalMat);
+      gp.position.set(s * (gSpan * 0.5), 5.75, 0);
+      gantryGroup.add(gp);
+    }
+    const gBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(gSpan + 1.2, 3.2, 0.7)), [
+      darkMetalMat,
+      darkMetalMat,
+      darkMetalMat,
+      darkMetalMat,
+      gSignMat,
+      gSignMat,
+    ]);
+    gBoard.position.set(0, 11.8, 0);
+    gantryGroup.add(gBoard);
+    root.add(gantryGroup);
+  }
+
   return {
     root,
     curve,
     curveLength,
     roadWidthAt,
+    branches: builtBranches,
     orbs,
     monorailTrain,
     monorailCurve,

@@ -47,6 +47,11 @@ const INITIAL_HUD: HudSnapshot = {
   damageFlash: 0,
   wrongSideWarning: false,
   isAirborne: false,
+  worldX: 0,
+  worldZ: 0,
+  headingRad: 0,
+  currentRoadName: { ar: 'طريق حزيز الذكي', en: 'Hizyaz Smart Highway' },
+  isReversing: false,
 };
 
 function GameShell() {
@@ -406,6 +411,7 @@ function GameShell() {
         {gameState === 'playing' && (
           <HUD
             snapshot={hud}
+            city={SANAA_2076}
             landmarks={SANAA_2076.landmarks}
             muted={save.musicMuted && save.sfxMuted}
             controlMode={save.controlMode}

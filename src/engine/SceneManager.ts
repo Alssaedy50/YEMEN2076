@@ -18,15 +18,18 @@ import { CanvasSignGenerator } from './CanvasSignGenerator';
 import {
   buildRunSummary,
   clamp,
-  createInitialVehicleState,
   damp,
-  detectLandmarks,
   getLightingProgress,
   InputState,
   speedMsToKmh,
-  stepVehiclePhysics,
-  VehicleDynamicState,
 } from './gameRules';
+import {
+  buildRoadNetworkIndex,
+  createInitialFreeDriveState,
+  FreeDriveState,
+  RoadNetworkIndex,
+  stepFreeDrivePhysics,
+} from './freeDrivePhysics';
 import { ParticlePool } from './ObjectPool';
 import { buildCityWorld, BuiltCityWorld } from './ProceduralRoadBuilder';
 import { TrafficAI } from './TrafficAI';
@@ -97,6 +100,7 @@ export class SceneManager {
   private signGen: CanvasSignGenerator;
   private contactShadowTex: THREE.CanvasTexture;
   private world: BuiltCityWorld;
+  private roadNet: RoadNetworkIndex;
   private player: BuiltPlayerVehicle;
   private glbVehicle: LoadedGlbVehicle | null = null;
   private glbLoadToken = 0;
@@ -106,7 +110,7 @@ export class SceneManager {
   private state: GameState = 'title';
   private graphicsQuality: GraphicsQuality = 'high';
   private autoAccelerate = false;
-  private vehicleState: VehicleDynamicState = createInitialVehicleState();
+  private vehicleState: FreeDriveState = createInitialFreeDriveState();
   private input: InputState = {
     throttle: false,
     brake: false,
@@ -309,6 +313,7 @@ export class SceneManager {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.signGen = new CanvasSignGenerator(maxAniso);
     this.world = buildCityWorld(this.city, this.signGen, maxAniso);
+    this.roadNet = buildRoadNetworkIndex(this.world.curve, this.world.roadWidthAt, this.world.branches);
     this.scene.add(this.world.root);
 
     // Cinematic Selective Bloom post-processing pipeline (Medium/High GPU only)
@@ -503,7 +508,7 @@ export class SceneManager {
 
   public startRun(): void {
     this.state = 'playing';
-    this.vehicleState = createInitialVehicleState();
+    this.vehicleState = createInitialFreeDriveState();
     this.vehicleState.nitro = Math.min(this.vehicleSpec.maxNitro, 65);
     this.clearInput();
     this.runElapsed = 0;
@@ -553,7 +558,7 @@ export class SceneManager {
     this.state = 'title';
     this.sound.setEngineRunning(false);
     this.clearInput();
-    this.vehicleState = createInitialVehicleState();
+    this.vehicleState = createInitialFreeDriveState();
     this.activeBanner = null;
     this.bannerTimer = 0;
     this.damageFlash = 0;
@@ -652,20 +657,13 @@ export class SceneManager {
   }
 
   private syncPlayerTransform(): void {
-    const t = clamp(this.vehicleState.distanceMeters / this.world.curveLength, 0, 0.998);
-    this.world.curve.getPointAt(t, _pt);
-    this.world.curve.getTangentAt(t, _tan);
-    _right.crossVectors(_tan, _up).normalize();
-
-    this.player.root.position.copy(_pt).addScaledVector(_right, this.vehicleState.lateralOffset);
-    this.player.root.position.y += this.vehicleState.verticalOffset;
-
-    // Orient local -Z (front headlights) forward along road tangent so camera sees rear brake lights & Nitro jets
-    this.player.root.lookAt(
-      this.player.root.position.x - _tan.x * 12,
-      this.player.root.position.y,
-      this.player.root.position.z - _tan.z * 12,
+    this.player.root.position.set(
+      this.vehicleState.worldX,
+      this.vehicleState.worldY + this.vehicleState.verticalOffset,
+      this.vehicleState.worldZ,
     );
+    // heading = 0 faces North (-Z), matching player SUV local -Z headlights
+    this.player.root.rotation.set(0, this.vehicleState.heading, 0);
     this.player.bodyGroup.position.y = this.vehicleState.bounceOffset;
     this.player.bodyGroup.rotation.z = this.vehicleState.rollAngle;
     this.player.bodyGroup.rotation.x = this.vehicleState.pitchAngle;
@@ -699,7 +697,7 @@ export class SceneManager {
     // Dynamic brake light brightness, glowing speed/drift tire-trails & Nitro exhaust cones
     this.player.brakeLightMat.emissiveIntensity = this.input.brake ? 6.0 : 0.85;
     this.player.brakeLightMat.color.set(this.input.brake ? '#ff4d4d' : '#7f1d1d');
-    const kmhNow = speedMsToKmh(this.vehicleState.forwardSpeed);
+    const kmhNow = speedMsToKmh(Math.abs(this.vehicleState.speed));
     const drifting = this.vehicleState.driftIntensity > 0.25 && !this.vehicleState.isAirborne;
     const trailTarget =
       this.graphicsQuality !== 'low' && (this.vehicleState.nitroActive || drifting || kmhNow > 105)
@@ -900,20 +898,19 @@ export class SceneManager {
       this.snapTitleCamera(this.elapsedReal);
     } else if (this.state === 'playing') {
       this.runElapsed += dt;
-      const roadHalfW = this.world.roadWidthAt(this.vehicleState.distanceMeters) * 0.5;
       const effectiveInput: InputState = this.autoAccelerate && !this.input.brake
         ? { ...this.input, throttle: true }
         : this.input;
-      const step = stepVehiclePhysics(
+      const step = stepFreeDrivePhysics(
         this.vehicleState,
         effectiveInput,
         this.vehicleSpec,
-        roadHalfW,
+        this.roadNet,
         this.city.jumpRamps,
         dt,
       );
 
-      this.wheelRotation -= this.vehicleState.forwardSpeed * dt * 1.95;
+      this.wheelRotation -= this.vehicleState.speed * dt * 1.95;
 
       if (this.guardrailSoundCooldown > 0) {
         this.guardrailSoundCooldown = Math.max(0, this.guardrailSoundCooldown - dt);
@@ -938,19 +935,20 @@ export class SceneManager {
         this.sound.playLandingThud();
       }
 
-      // Autonomous traffic update, collision & high-speed Near Miss bonus
+      // Autonomous traffic update (active when on main Sanaa highway)
+      const onMainRoad = this.vehicleState.currentRoadId === 'main';
       const tHit = this.traffic.update(
         dt,
-        this.vehicleState.distanceMeters,
+        onMainRoad ? this.vehicleState.distanceMeters : -999,
         this.vehicleState.lateralOffset,
         this.vehicleState.verticalOffset,
-        this.vehicleState.forwardSpeed,
+        Math.abs(this.vehicleState.speed),
       );
       if (tHit.collided && this.vehicleState.cooldownBump <= 0) {
         this.collisions++;
         this.vehicleState.cooldownBump = 0.65;
-        this.vehicleState.forwardSpeed *= 0.56;
-        this.vehicleState.lateralSpeed += tHit.pushDir * 10.5;
+        this.vehicleState.speed *= 0.54;
+        this.vehicleState.heading += tHit.pushDir * 0.14;
         this.trauma = Math.min(1, this.trauma + 0.72);
         this.damageFlash = 0.68;
         this.sound.playCollision();
@@ -977,14 +975,12 @@ export class SceneManager {
         }
       }
 
-      // Solar energy orb collection (includes height check so high jumps clear ground orbs)
+      // Solar energy orb collection via 3D world distance
       for (const orb of this.world.orbs) {
         if (orb.collected) continue;
-        if (
-          Math.abs(orb.distanceMeters - this.vehicleState.distanceMeters) < 3.4 &&
-          Math.abs(orb.laneOffset - this.vehicleState.lateralOffset) < 2.65 &&
-          Math.abs(this.vehicleState.verticalOffset) < 2.1
-        ) {
+        const dx = orb.mesh.position.x - this.vehicleState.worldX;
+        const dz = orb.mesh.position.z - this.vehicleState.worldZ;
+        if (dx * dx + dz * dz < 12.2 && Math.abs(this.vehicleState.verticalOffset) < 2.2) {
           orb.collected = true;
           orb.mesh.visible = false;
           this.orbsCollected++;
@@ -1005,7 +1001,7 @@ export class SceneManager {
       if (
         !this.vehicleState.isAirborne &&
         (this.vehicleState.driftIntensity > 0.3 ||
-          (this.vehicleState.surfaceType === 'shoulder' && this.vehicleState.forwardSpeed > 14))
+          (this.vehicleState.surfaceType === 'shoulder' && Math.abs(this.vehicleState.speed) > 14))
       ) {
         this.driftSmokeAccum += dt;
         if (this.driftSmokeAccum > 0.04) {
@@ -1040,14 +1036,20 @@ export class SceneManager {
         }
       }
 
-      // Landmark discovery banner check
-      const newlyHit = detectLandmarks(
-        this.vehicleState.distanceMeters,
-        this.city.landmarks,
-        this.triggeredThisRun,
-      );
-      if (newlyHit.length > 0) {
-        this.triggerLandmark(newlyHit[newlyHit.length - 1]);
+      // Landmark discovery check (supports both Main Spine & Branch 3D worldPos landmarks like Hadda 2076)
+      for (const lm of this.city.landmarks) {
+        if (this.triggeredThisRun.has(lm.id)) continue;
+        if (lm.worldPos) {
+          const dLm = Math.hypot(
+            this.vehicleState.worldX - lm.worldPos.x,
+            this.vehicleState.worldZ - lm.worldPos.z,
+          );
+          if (dLm <= lm.triggerRadius) {
+            this.triggerLandmark(lm);
+          }
+        } else if (onMainRoad && this.vehicleState.distanceMeters >= Math.max(0, lm.meter - 24)) {
+          this.triggerLandmark(lm);
+        }
       }
 
       if (this.bannerTimer > 0) {
@@ -1057,13 +1059,13 @@ export class SceneManager {
         }
       }
 
-      // Top speed & dynamic lighting shift (sunset -> neon twilight)
-      const kmh = speedMsToKmh(this.vehicleState.forwardSpeed);
+      // Top speed & dynamic lighting shift (sunset -> neon twilight based on northward progress)
+      const kmh = speedMsToKmh(Math.abs(this.vehicleState.speed));
       if (kmh > this.topSpeedKmh) this.topSpeedKmh = kmh;
-      const lightProgress = getLightingProgress(
-        this.vehicleState.distanceMeters,
-        this.city.totalMeters,
-      );
+      const northProgressMeters = onMainRoad
+        ? this.vehicleState.distanceMeters
+        : clamp(-this.vehicleState.worldZ, 0, this.city.totalMeters);
+      const lightProgress = getLightingProgress(northProgressMeters, this.city.totalMeters);
       this.updateDynamicLighting(lightProgress);
 
       this.syncPlayerTransform();
@@ -1075,20 +1077,18 @@ export class SceneManager {
         this.vehicleSpec.gearCount <= 1,
       );
 
-      // Exponentially damped third-person chase camera + Nitro FOV kick + trauma shake
-      const t = clamp(this.vehicleState.distanceMeters / this.world.curveLength, 0, 0.998);
-      this.world.curve.getPointAt(t, _pt);
-      this.world.curve.getTangentAt(t, _tan);
-      _right.crossVectors(_tan, _up).normalize();
-
+      // True 360-degree dynamic third-person chase camera aligned to car heading
+      const fwdX = -Math.sin(this.vehicleState.heading);
+      const fwdZ = -Math.cos(this.vehicleState.heading);
       const isPortrait = this.camera.aspect < 1;
       const baseDist = isPortrait ? 13.8 : 12.6;
       const camDist = this.vehicleState.nitroActive ? baseDist + 1.8 : baseDist;
-      _camTarget
-        .copy(_pt)
-        .addScaledVector(_right, this.vehicleState.lateralOffset * 0.78)
-        .addScaledVector(_tan, -camDist);
-      _camTarget.y += (isPortrait ? 6.1 : 5.5) + this.vehicleState.verticalOffset * 0.65;
+
+      _camTarget.set(
+        this.vehicleState.worldX - fwdX * camDist,
+        this.vehicleState.worldY + (isPortrait ? 6.1 : 5.5) + this.vehicleState.verticalOffset * 0.65,
+        this.vehicleState.worldZ - fwdZ * camDist,
+      );
 
       const k = 1 - Math.exp(-8.5 * dt);
       this.camera.position.lerp(_camTarget, k);
@@ -1102,11 +1102,11 @@ export class SceneManager {
         this.camera.position.y += (Math.random() - 0.5) * shake * 0.7;
       }
 
-      _camLook
-        .copy(_pt)
-        .addScaledVector(_right, this.vehicleState.lateralOffset * 0.55)
-        .addScaledVector(_tan, 24);
-      _camLook.y += 2.3 + this.vehicleState.verticalOffset * 0.5;
+      _camLook.set(
+        this.vehicleState.worldX + fwdX * 22,
+        this.vehicleState.worldY + 2.3 + this.vehicleState.verticalOffset * 0.5,
+        this.vehicleState.worldZ + fwdZ * 22,
+      );
       this.camera.lookAt(_camLook);
 
       const baseFov = this.getBaseFov();
@@ -1119,8 +1119,8 @@ export class SceneManager {
         this.camera.updateProjectionMatrix();
       }
 
-      // Check Finish Line (Bab Al-Yemen at 2200m!)
-      if (this.vehicleState.distanceMeters >= this.city.totalMeters) {
+      // Check Finish Line (Bab Al-Yemen at 2200m on Main Sanaa Spine!)
+      if (onMainRoad && this.vehicleState.distanceMeters >= this.city.totalMeters) {
         this.state = 'gameover';
         this.sound.setEngineRunning(false);
         this.sound.playFinishFanfare();
@@ -1219,9 +1219,13 @@ export class SceneManager {
   }
 
   private emitHud(): void {
-    const dist = Math.min(this.city.totalMeters, Math.max(0, this.vehicleState.distanceMeters));
+    const rawDist =
+      this.vehicleState.currentRoadId === 'main'
+        ? this.vehicleState.distanceMeters
+        : clamp(-this.vehicleState.worldZ, 0, this.city.totalMeters);
+    const dist = Math.min(this.city.totalMeters, Math.max(0, rawDist));
     this.callbacks.onHudUpdate({
-      speedKmh: speedMsToKmh(this.vehicleState.forwardSpeed),
+      speedKmh: speedMsToKmh(Math.abs(this.vehicleState.speed)),
       gear: this.vehicleState.gear,
       rpmRatio: this.vehicleState.rpmRatio,
       driftIntensity: this.vehicleState.driftIntensity,
@@ -1241,6 +1245,11 @@ export class SceneManager {
       damageFlash: this.damageFlash,
       wrongSideWarning: false,
       isAirborne: this.vehicleState.isAirborne,
+      worldX: this.vehicleState.worldX,
+      worldZ: this.vehicleState.worldZ,
+      headingRad: this.vehicleState.heading,
+      currentRoadName: this.vehicleState.currentRoadName,
+      isReversing: this.vehicleState.isReversing,
     });
   }
 

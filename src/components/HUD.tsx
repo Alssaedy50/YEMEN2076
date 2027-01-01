@@ -10,13 +10,15 @@ import {
   Zap,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { ControlMode, HudSnapshot, LandmarkNode } from '../types/game';
+import { CityConfig, ControlMode, HudSnapshot, LandmarkNode } from '../types/game';
 import { formatRaceTime } from '../engine/gameRules';
+import { GpsMiniMap } from './GpsMiniMap';
 import { SteeringWheel } from './SteeringWheel';
 import { isNativeAndroid } from '../utils/appUpdater';
 
 interface HUDProps {
   snapshot: HudSnapshot;
+  city: CityConfig;
   landmarks: LandmarkNode[];
   muted: boolean;
   controlMode: ControlMode;
@@ -31,6 +33,7 @@ interface HUDProps {
 
 export const HUD: React.FC<HUDProps> = ({
   snapshot,
+  city,
   landmarks,
   muted,
   controlMode,
@@ -207,6 +210,16 @@ export const HUD: React.FC<HUDProps> = ({
               </div>
             </div>
 
+            <GpsMiniMap
+              city={city}
+              worldX={snapshot.worldX}
+              worldZ={snapshot.worldZ}
+              headingRad={snapshot.headingRad}
+              currentRoadName={snapshot.currentRoadName}
+              discoveredIds={snapshot.discoveredIds}
+              language={language}
+            />
+
             {snapshot.activeBanner && (
               <div
                 dir={language === 'ar' ? 'rtl' : 'ltr'}
@@ -276,7 +289,7 @@ export const HUD: React.FC<HUDProps> = ({
               <span
                 className="font-numeral rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-extrabold text-amber-300 leading-none"
               >
-                {snapshot.gear <= 1 && snapshot.rpmRatio > 0.14 ? `G${snapshot.gear}` : snapshot.gear <= 1 ? 'N' : `G${snapshot.gear}`}
+                {snapshot.isReversing ? 'R' : snapshot.gear <= 1 && snapshot.rpmRatio > 0.14 ? `G${snapshot.gear}` : snapshot.gear <= 1 ? 'N' : `G${snapshot.gear}`}
               </span>
             </div>
             <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/12">

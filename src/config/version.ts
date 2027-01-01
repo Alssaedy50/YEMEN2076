@@ -4,8 +4,8 @@
  * Strictly offline-safe: remote update checks remain disabled by default.
  */
 
-export const APP_VERSION = '1.3.0';
-export const APP_VERSION_CODE = 10300;
+export const APP_VERSION = '1.4.0';
+export const APP_VERSION_CODE = 10400;
 export const BUILD_CHANNEL = 'production' as const;
 
 export const APP_BRAND = {
