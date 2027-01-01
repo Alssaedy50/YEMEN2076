@@ -1,5 +1,7 @@
 package com.yemen2076.futurehorizons;
 
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
@@ -16,6 +18,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         enableImmersiveMode();
+        attachDownloadListener();
         cleanupOldExtractedApks();
     }
 
@@ -49,6 +52,23 @@ public class MainActivity extends BridgeActivity {
                     | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             );
         }
+    }
+
+    private void attachDownloadListener() {
+        try {
+            if (getBridge() == null || getBridge().getWebView() == null) return;
+            getBridge().getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+                if (url == null || url.isEmpty()) return;
+                String trimmed = url.trim();
+                if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) return;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(trimmed));
+                    intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                } catch (Exception ignored) {}
+            });
+        } catch (Exception ignored) {}
     }
 
     private void cleanupOldExtractedApks() {

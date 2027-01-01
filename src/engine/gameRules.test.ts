@@ -355,3 +355,99 @@ test('Jabal Nuqum mountain circuit remains intact alongside Sanaa 2076', async (
   assert.equal(NUQUM_CIRCUIT_2076.landmarks.length, 4);
   assert.equal(NUQUM_CIRCUIT_2076.totalMeters, 1850);
 });
+
+test('appUpdater safely handles Capacitor 7 synchronous addListener and async Promise handles', async () => {
+  const { subscribeUpdaterProgress, mapReleasePayload, isSafeHttpUrl, openExternalUrl } =
+    await import('../utils/appUpdater');
+
+  // 1. Synchronous handle (exact Capacitor 7 window.Capacitor.Plugins.AppUpdater behavior)
+  let syncRemoved = false;
+  const listeners: Array<(ev: { phase: 'downloading'; downloadedBytes: number; totalBytes: number; percent: number }) => void> = [];
+  const syncPlugin = {
+    addListener: (_name: 'updateProgress', cb: (ev: { phase: 'downloading'; downloadedBytes: number; totalBytes: number; percent: number }) => void) => {
+      listeners.push(cb);
+      return {
+        remove: () => {
+          syncRemoved = true;
+        },
+      };
+    },
+  };
+  let seenPercent = -1;
+  const unsubSync = subscribeUpdaterProgress(syncPlugin, (ev) => {
+    seenPercent = ev.percent;
+  });
+  listeners[0]?.({ phase: 'downloading', downloadedBytes: 50, totalBytes: 100, percent: 50 });
+  assert.equal(seenPercent, 50);
+  unsubSync();
+  assert.equal(syncRemoved, true, 'synchronous listener handle must be removed on cleanup');
+
+  // 2. Async Promise handle (@capacitor/core registerPlugin proxy behavior)
+  let asyncRemoved = false;
+  const asyncPlugin = {
+    addListener: () =>
+      Promise.resolve({
+        remove: async () => {
+          asyncRemoved = true;
+        },
+      }),
+  };
+  const unsubAsync = subscribeUpdaterProgress(asyncPlugin, () => {});
+  unsubAsync();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(asyncRemoved, true, 'async listener handle must still be removed if unmounted early');
+
+  // 3. Throwing addListener must never crash React tree
+  const throwingPlugin = {
+    addListener: () => {
+      throw new Error('bridge unavailable');
+    },
+  };
+  assert.doesNotThrow(() => {
+    const unsub = subscribeUpdaterProgress(throwingPlugin, () => {});
+    unsub();
+  });
+
+  // 4. Release mapping & URL safety check
+  assert.equal(isSafeHttpUrl('https://github.com/Alssaedy50/YEMEN2076/releases'), true);
+  assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+  const mapped = mapReleasePayload({
+    tag_name: 'v9.9.9',
+    html_url: 'https://github.com/Alssaedy50/YEMEN2076/releases/tag/v9.9.9',
+    assets: [
+      { name: 'Yemen2076.zip', size: 11200000, browser_download_url: 'https://github.com/x/Yemen2076.zip' },
+      { name: 'Yemen2076.apk', size: 11500000, browser_download_url: 'https://github.com/x/Yemen2076.apk' },
+    ],
+  });
+  assert.equal(mapped.version, '9.9.9');
+  assert.equal(mapped.versionCode, 90909);
+  assert.equal(mapped.isNewer, true);
+  assert.equal(mapped.zipUrl, 'https://github.com/x/Yemen2076.zip');
+  assert.equal(mapped.apkUrl, 'https://github.com/x/Yemen2076.apk');
+
+  // 5. Native Android without openExternal must block blind window.open (prevents black WebView screen)
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  let windowOpenCalled = false;
+  (globalThis as Record<string, unknown>).window = {
+    open: () => {
+      windowOpenCalled = true;
+    },
+    Capacitor: {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: {},
+    },
+  };
+  try {
+    const outcome = await openExternalUrl('https://github.com/Alssaedy50/YEMEN2076/releases/tag/v9.9.9');
+    assert.equal(outcome, 'blocked');
+    assert.equal(windowOpenCalled, false, 'must never call window.open on legacy Android WebView');
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window;
+    } else {
+      (globalThis as Record<string, unknown>).window = prevWindow;
+    }
+  }
+});
+

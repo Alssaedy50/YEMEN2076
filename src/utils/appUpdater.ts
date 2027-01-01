@@ -22,7 +22,11 @@ export interface UpdaterProgressEvent {
   error?: string;
 }
 
-interface NativeAppUpdaterPlugin {
+export interface PluginListenerHandle {
+  remove: () => Promise<void> | void;
+}
+
+export interface NativeAppUpdaterPlugin {
   getPendingState(opts: { version: string }): Promise<{
     downloadedBytes: number;
     hasExtractedApk: boolean;
@@ -32,10 +36,11 @@ interface NativeAppUpdaterPlugin {
   downloadAndInstall(opts: { url: string; version: string; sha256?: string }): Promise<void>;
   pauseDownload(): Promise<{ paused: boolean }>;
   installExtracted(opts: { version: string }): Promise<{ launched: boolean }>;
+  openExternal?(opts: { url: string }): Promise<{ opened: boolean }>;
   addListener(
     eventName: 'updateProgress',
     cb: (event: UpdaterProgressEvent) => void,
-  ): Promise<{ remove: () => Promise<void> }>;
+  ): PluginListenerHandle | Promise<PluginListenerHandle>;
 }
 
 interface CapacitorWindow extends Window {
@@ -78,6 +83,85 @@ export function getNativeUpdater(): NativeAppUpdaterPlugin | null {
   return (window as CapacitorWindow).Capacitor?.Plugins?.AppUpdater ?? null;
 }
 
+/**
+ * Subscribes to native updateProgress events safely across both Capacitor bridge modes:
+ * - direct window.Capacitor.Plugins.AppUpdater (returns { remove } synchronously in Capacitor 7)
+ * - @capacitor/core registerPlugin proxy (returns Promise<{ remove }>)
+ */
+export function subscribeUpdaterProgress(
+  plugin: Pick<NativeAppUpdaterPlugin, 'addListener'>,
+  cb: (event: UpdaterProgressEvent) => void,
+): () => void {
+  let disposed = false;
+  let handle: PluginListenerHandle | null = null;
+
+  try {
+    const maybeHandle = plugin.addListener('updateProgress', cb);
+    if (maybeHandle && typeof (maybeHandle as Promise<PluginListenerHandle>).then === 'function') {
+      void Promise.resolve(maybeHandle)
+        .then((resolved) => {
+          if (disposed) {
+            void resolved?.remove?.();
+          } else {
+            handle = resolved;
+          }
+        })
+        .catch(() => {
+          // Ignore listener registration errors so UI remains usable.
+        });
+    } else if (maybeHandle) {
+      handle = maybeHandle as PluginListenerHandle;
+    }
+  } catch {
+    // Ignore synchronous listener registration errors so UI never unmounts.
+  }
+
+  return () => {
+    disposed = true;
+    if (handle) {
+      try {
+        void handle.remove();
+      } catch {
+        // Ignore cleanup failures.
+      }
+      handle = null;
+    }
+  };
+}
+
+export function isSafeHttpUrl(url: string | null | undefined): url is string {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return trimmed.startsWith('https://') || trimmed.startsWith('http://');
+}
+
+/**
+ * Opens an external URL without ever turning the Capacitor Android WebView into a blank black page.
+ */
+export async function openExternalUrl(url: string): Promise<'native' | 'web' | 'blocked'> {
+  if (!isSafeHttpUrl(url)) return 'blocked';
+  const cleanUrl = url.trim();
+
+  if (isNativeAndroid()) {
+    const plugin = getNativeUpdater();
+    if (plugin?.openExternal) {
+      try {
+        const res = await plugin.openExternal({ url: cleanUrl });
+        if (res?.opened) return 'native';
+      } catch {
+        return 'blocked';
+      }
+    }
+    return 'blocked';
+  }
+
+  if (typeof window !== 'undefined') {
+    window.open(cleanUrl, '_blank', 'noopener,noreferrer');
+    return 'web';
+  }
+  return 'blocked';
+}
+
 export function parseSemverToCode(raw: string): number {
   const cleaned = raw.trim().replace(/^v/i, '');
   const m = cleaned.match(/^(\d+)\.(\d+)\.(\d+)/);
@@ -91,7 +175,7 @@ export function formatBytes(bytes: number): string {
   return `${mb.toFixed(mb >= 10 ? 1 : 2)} MB`;
 }
 
-function mapReleasePayload(data: GitHubReleasePayload): ReleaseInfo {
+export function mapReleasePayload(data: GitHubReleasePayload): ReleaseInfo {
   const tagName = String(data.tag_name || '').trim();
   const version = tagName.replace(/^v/i, '') || APP_VERSION;
   const versionCode = parseSemverToCode(version);

@@ -5,6 +5,7 @@ import { HUD } from './components/HUD';
 import { PauseModal } from './components/PauseModal';
 import { ResultCard } from './components/ResultCard';
 import { SettingsModal } from './components/SettingsModal';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { UpdateModal } from './components/UpdateModal';
 import { fetchLatestGitHubRelease, ReleaseInfo } from './utils/appUpdater';
 import { StartScreen } from './components/StartScreen';
@@ -549,12 +550,18 @@ function GameShell() {
           onUiClick={handleUiClick}
         />
 
-        <UpdateModal
-          open={updaterOpen}
-          initialRelease={latestRelease}
-          onClose={() => setUpdaterOpen(false)}
-          onReleaseFound={(rel) => setLatestRelease(rel)}
-        />
+        <AppErrorBoundary
+          onReset={() => setUpdaterOpen(false)}
+          titleAr="تعذر فتح نافذة التحديثات"
+          titleEn="Unable to open Updates"
+        >
+          <UpdateModal
+            open={updaterOpen}
+            initialRelease={latestRelease}
+            onClose={() => setUpdaterOpen(false)}
+            onReleaseFound={(rel) => setLatestRelease(rel)}
+          />
+        </AppErrorBoundary>
       </div>
     </I18nProvider>
   );

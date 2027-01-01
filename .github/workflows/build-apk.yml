@@ -129,11 +129,17 @@ jobs:
             );
           }
           fs.writeFileSync(manifestPath, xml, 'utf8');
-          // 3. Ensure INTERNET & REQUEST_INSTALL_PACKAGES permissions exist for in-app ZIP updater
+          // 3. Ensure INTERNET, REQUEST_INSTALL_PACKAGES & Android 11+ <queries> exist for in-app updater
           if (!xml.includes('android.permission.REQUEST_INSTALL_PACKAGES')) {
             xml = xml.replace(
               '<application',
               '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n\n    <application'
+            );
+          }
+          if (!xml.includes('<queries>')) {
+            xml = xml.replace(
+              '<application',
+              '    <queries>\n        <intent>\n            <action android:name="android.intent.action.VIEW" />\n            <data android:scheme="https" />\n        </intent>\n        <intent>\n            <action android:name="android.intent.action.VIEW" />\n            <data android:mimeType="application/vnd.android.package-archive" />\n        </intent>\n    </queries>\n\n    <application'
             );
           }
           fs.writeFileSync(manifestPath, xml, 'utf8');

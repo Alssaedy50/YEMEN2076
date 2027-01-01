@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   Pause,
@@ -18,7 +20,9 @@ import {
   formatBytes,
   getNativeUpdater,
   isNativeAndroid,
+  openExternalUrl,
   ReleaseInfo,
+  subscribeUpdaterProgress,
   UpdaterProgressEvent,
 } from '../utils/appUpdater';
 
@@ -38,6 +42,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const { language } = useI18n();
   const isAr = language === 'ar';
   const nativeAndroid = isNativeAndroid();
+  const hasNativePlugin = Boolean(nativeAndroid && getNativeUpdater());
 
   const [checking, setChecking] = useState(false);
   const [release, setRelease] = useState<ReleaseInfo | null>(initialRelease ?? null);
@@ -46,6 +51,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const [pendingBytes, setPendingBytes] = useState(0);
   const [hasExtractedApk, setHasExtractedApk] = useState(false);
   const [networkRestored, setNetworkRestored] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const checkNow = useCallback(async () => {
     setChecking(true);
@@ -57,9 +63,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
       const plugin = getNativeUpdater();
       if (plugin && info.isNewer) {
-        const st = await plugin.getPendingState({ version: info.version });
-        setPendingBytes(st.downloadedBytes);
-        setHasExtractedApk(st.hasExtractedApk);
+        try {
+          const st = await plugin.getPendingState({ version: info.version });
+          setPendingBytes(st.downloadedBytes);
+          setHasExtractedApk(st.hasExtractedApk);
+        } catch {
+          // Non-fatal: still allow starting a fresh download.
+        }
       }
     } catch {
       setErrorMsg(
@@ -77,11 +87,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     if (initialRelease) {
       setRelease(initialRelease);
     }
-    // Always fetch fresh release data from GitHub when opening the updater
     void checkNow();
   }, [open, initialRelease, checkNow]);
 
-  // Detect internet reconnection while paused so the user knows they can resume immediately
   useEffect(() => {
     if (!open) return;
     const onOnline = () => {
@@ -96,8 +104,10 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   useEffect(() => {
     const plugin = getNativeUpdater();
     if (!open || !plugin) return;
-    let handle: { remove: () => Promise<void> } | null = null;
-    void plugin.addListener('updateProgress', (ev) => {
+
+    // Capacitor 7 exposes window.Capacitor.Plugins.*.addListener synchronously ({ remove }),
+    // not as a Promise — subscribeUpdaterProgress safely handles both sync and async handles.
+    return subscribeUpdaterProgress(plugin, (ev) => {
       setProgress(ev);
       if (ev.phase === 'downloading') {
         setNetworkRestored(false);
@@ -109,31 +119,79 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
       if (ev.phase === 'permission_required' || ev.phase === 'installing') {
         setHasExtractedApk(true);
       }
-    }).then((h) => {
-      handle = h;
     });
-    return () => {
-      if (handle) void handle.remove();
-    };
   }, [open]);
 
   if (!open) return null;
 
+  const triggerWebAnchorDownload = (url: string, fileName?: string) => {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.rel = 'noopener noreferrer';
+    if (fileName) {
+      anchor.download = fileName;
+    }
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
+
+  const handleOpenExternal = async (url: string) => {
+    const outcome = await openExternalUrl(url);
+    if (outcome === 'blocked') {
+      setErrorMsg(
+        isAr
+          ? 'نسختك المثبّتة لا تدعم فتح المتصفح مباشرة من هذه النافذة. انسخ الرابط بالأسفل وافتحه في متصفح الهاتف لتثبيت التحديث لمرة واحدة.'
+          : 'This installed version cannot launch the browser directly from this dialog. Copy the link below and open it in your phone browser.',
+      );
+    }
+  };
+
+  const handleCopyLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setErrorMsg(
+        isAr
+          ? `انسخ هذا الرابط يدوياً: ${url}`
+          : `Copy this URL manually: ${url}`,
+      );
+    }
+  };
+
   const handleStartOrResume = async () => {
     if (!release) return;
     const downloadUrl = release.zipUrl || release.apkUrl;
+    const directApkUrl = release.apkUrl || release.htmlUrl;
     if (!downloadUrl) return;
 
     const plugin = getNativeUpdater();
     if (!plugin || !nativeAndroid) {
-      window.open(release.apkUrl || release.htmlUrl, '_blank', 'noopener,noreferrer');
+      if (nativeAndroid) {
+        await handleOpenExternal(directApkUrl);
+      } else if (release.apkUrl) {
+        triggerWebAnchorDownload(release.apkUrl, `Yemen2076-v${release.version}.apk`);
+      } else {
+        await openExternalUrl(release.htmlUrl);
+      }
       return;
     }
 
     setErrorMsg(null);
     setNetworkRestored(false);
     if (hasExtractedApk) {
-      await plugin.installExtracted({ version: release.version });
+      try {
+        await plugin.installExtracted({ version: release.version });
+      } catch {
+        setHasExtractedApk(false);
+        setErrorMsg(
+          isAr
+            ? 'تعذر تشغيل المثبّت. اضغط مرة أخرى لإعادة التحميل.'
+            : 'Could not launch installer. Tap again to re-download.',
+        );
+      }
       return;
     }
 
@@ -153,11 +211,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         url: downloadUrl,
         version: release.version,
       });
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? ` (${err.message})` : '';
+      setProgress(null);
       setErrorMsg(
         isAr
-          ? 'تعذر بدء التحميل. تأكد من الاتصال واضغط «استئناف التحميل».'
-          : 'Could not start download. Check your connection and tap Resume.',
+          ? `تعذر بدء التحميل${detail}. يمكنك تجربة «تنزيل عبر المتصفح» أو إعادة المحاولة.`
+          : `Could not start download${detail}. Try Open in Browser or retry.`,
       );
     }
   };
@@ -165,7 +225,11 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const handlePause = async () => {
     const plugin = getNativeUpdater();
     if (plugin) {
-      await plugin.pauseDownload();
+      try {
+        await plugin.pauseDownload();
+      } catch {
+        // Ignore pause error
+      }
     }
   };
 
@@ -173,7 +237,11 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
     if (!release) return;
     const plugin = getNativeUpdater();
     if (plugin?.clearPending) {
-      await plugin.clearPending({ version: release.version });
+      try {
+        await plugin.clearPending({ version: release.version });
+      } catch {
+        // Ignore clear error
+      }
     }
     setPendingBytes(0);
     setHasExtractedApk(false);
@@ -188,9 +256,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   const isPaused = progress?.phase === 'paused';
   const hasNetworkDrop = isPaused && Boolean(progress?.error);
   const totalDisplay =
-    (progress?.totalBytes && progress.totalBytes > 0
+    progress?.totalBytes && progress.totalBytes > 0
       ? progress.totalBytes
-      : release?.zipSizeBytes || release?.apkSizeBytes || 0);
+      : release?.zipSizeBytes || release?.apkSizeBytes || 0;
   const downloadedDisplay = progress?.downloadedBytes ?? pendingBytes;
   const computedPercent =
     totalDisplay > 0 ? Math.min(99, Math.round((downloadedDisplay / totalDisplay) * 100)) : 0;
@@ -201,13 +269,15 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         ? progress.percent
         : computedPercent;
 
+  const fallbackShareUrl = release?.apkUrl || release?.htmlUrl || '';
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
     >
-      <div className="game-surface-strong w-full max-w-md rounded-2xl p-6 text-[#f5efe6] max-h-[90vh] overflow-y-auto">
+      <div className="game-surface-strong w-full max-w-md rounded-2xl p-6 text-[#f5efe6] max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <h2 className="text-lg font-bold text-amber-300">
             {isAr ? 'تحديثات التطبيق' : 'App Updates'}
@@ -236,7 +306,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
           )}
 
           {errorMsg && !checking && (
-            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+            <div className="break-words rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-200">
               {errorMsg}
             </div>
           )}
@@ -266,7 +336,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
               {totalDisplay > 0 && (
                 <div className="text-xs text-[#d6ccb9]">
-                  {isAr ? 'حجم حزمة التحديث المضغوطة (ZIP): ' : 'Update ZIP size: '}
+                  {isAr
+                    ? hasNativePlugin && release.zipUrl
+                      ? 'حجم حزمة التحديث المضغوطة (ZIP): '
+                      : 'حجم ملف التحديث (APK): '
+                    : hasNativePlugin && release.zipUrl
+                      ? 'Update ZIP size: '
+                      : 'Update APK size: '}
                   <span className="font-numeral font-bold text-white">{formatBytes(totalDisplay)}</span>
                 </div>
               )}
@@ -283,7 +359,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                           ? isAr
                             ? 'انقطع الاتصال — تم حفظ التقدم للإكمال'
                             : 'Connection interrupted — progress saved'
-                          : isPaused || pendingBytes > 0 && !isDownloading
+                          : isPaused || (pendingBytes > 0 && !isDownloading)
                             ? isAr
                               ? 'توقف التحميل — يمكنك الإكمال من نفس النقطة'
                               : 'Paused — ready to resume'
@@ -308,11 +384,18 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               {hasNetworkDrop && (
                 <div className="flex items-start gap-2 rounded-lg bg-amber-500/15 p-2.5 text-xs text-amber-200">
                   <WifiOff className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>
-                    {isAr
-                      ? `تم حفظ ${formatBytes(downloadedDisplay)} محلياً. عند عودة الإنترنت اضغط «استئناف التحميل» للإكمال دون إعادة من الصفر.`
-                      : `Saved ${formatBytes(downloadedDisplay)} locally. Tap Resume Download once back online to continue.`}
-                  </span>
+                  <div className="space-y-1">
+                    <div>
+                      {isAr
+                        ? `تم حفظ ${formatBytes(downloadedDisplay)} محلياً. عند عودة الإنترنت اضغط «استئناف التحميل» للإكمال دون إعادة من الصفر.`
+                        : `Saved ${formatBytes(downloadedDisplay)} locally. Tap Resume Download once back online to continue.`}
+                    </div>
+                    {progress?.error && (
+                      <div className="font-mono text-[10px] text-amber-100/80 break-all">
+                        {progress.error}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -336,8 +419,17 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               )}
 
               {progress?.phase === 'error' && (
-                <div className="rounded-lg bg-rose-500/15 p-2.5 text-xs text-rose-200">
-                  {isAr ? 'حدث خطأ أثناء التحقق من الملف. اضغط لإعادة المحاولة.' : 'Verification error. Tap to retry.'}
+                <div className="rounded-lg bg-rose-500/15 p-2.5 text-xs text-rose-200 space-y-1">
+                  <div>
+                    {isAr
+                      ? 'تعذر إكمال التحديث داخل التطبيق. يمكنك إعادة المحاولة أو تنزيل الملف من المتصفح.'
+                      : 'Could not complete in-app update. Retry or download via browser.'}
+                  </div>
+                  {progress.error && (
+                    <div className="font-mono text-[10px] text-rose-100/85 break-all">
+                      {progress.error}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -371,13 +463,21 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                     ) : (
                       <>
                         <Download className="h-4 w-4" />
-                        <span>{isAr ? 'تحميل وتثبيت التحديث' : 'Download & Install'}</span>
+                        <span>
+                          {isAr
+                            ? hasNativePlugin
+                              ? 'تحميل وتثبيت التحديث'
+                              : 'تنزيل ملف APK'
+                            : hasNativePlugin
+                              ? 'Download & Install'
+                              : 'Download APK'}
+                        </span>
                       </>
                     )}
                   </button>
                 )}
 
-                {!isDownloading && !isExtracting && pendingBytes > 0 && nativeAndroid && (
+                {!isDownloading && !isExtracting && pendingBytes > 0 && hasNativePlugin && (
                   <button
                     type="button"
                     onClick={() => void handleRestartFromScratch()}
@@ -389,16 +489,45 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   </button>
                 )}
 
-                <a
-                  href={release.htmlUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLink(fallbackShareUrl)}
                   className="inline-flex items-center justify-center rounded-xl bg-white/8 p-2.5 text-[#d6ccb9] hover:bg-white/15 hover:text-white"
-                  title="GitHub Release"
+                  title={isAr ? 'نسخ رابط التحميل' : 'Copy download link'}
+                  aria-label={isAr ? 'نسخ رابط التحميل' : 'Copy download link'}
                 >
-                  <ExternalLink className="h-4 w-4" />
-                </a>
+                  {copiedLink ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
+                </button>
+
+                {nativeAndroid ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenExternal(release.htmlUrl)}
+                    className="inline-flex items-center justify-center rounded-xl bg-white/8 p-2.5 text-[#d6ccb9] hover:bg-white/15 hover:text-white"
+                    title={isAr ? 'فتح صفحة الإصدار في المتصفح' : 'Open release in browser'}
+                    aria-label={isAr ? 'فتح صفحة الإصدار في المتصفح' : 'Open release in browser'}
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <a
+                    href={release.htmlUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center rounded-xl bg-white/8 p-2.5 text-[#d6ccb9] hover:bg-white/15 hover:text-white"
+                    title="GitHub Release"
+                    aria-label="GitHub Release"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                  </a>
+                )}
               </div>
+
+              {copiedLink && (
+                <div className="text-[11px] text-emerald-300">
+                  {isAr ? 'تم نسخ رابط التحميل إلى الحافظة.' : 'Download link copied to clipboard.'}
+                </div>
+              )}
             </div>
           )}
 
