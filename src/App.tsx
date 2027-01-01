@@ -399,6 +399,7 @@ function GameShell() {
           open={gameState === 'paused'}
           onResume={handleResume}
           onRestart={handleStart}
+          onOpenSettings={() => setSettingsOpen(true)}
           onMainMenu={handleMainMenu}
         />
 
@@ -434,7 +435,18 @@ function GameShell() {
             updateSave((prev) => ({ ...prev, autoAccelerate: !prev.autoAccelerate }))
           }
           onResetSave={handleResetSave}
+          onOpenUpdater={() => {
+            setSettingsOpen(false);
+            setUpdaterOpen(true);
+          }}
           onUiClick={handleUiClick}
+        />
+
+        <UpdateModal
+          open={updaterOpen}
+          initialRelease={latestRelease}
+          onClose={() => setUpdaterOpen(false)}
+          onReleaseFound={(rel) => setLatestRelease(rel)}
         />
       </div>
     </I18nProvider>
