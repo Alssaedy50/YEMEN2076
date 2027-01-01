@@ -7,6 +7,9 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
@@ -25,6 +28,31 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Verify sequential version metadata
+        id: meta
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const version = String(pkg.version || '').trim();
+          const match = version.match(/^(\d+)\.(\d+)\.(\d+)$/);
+          if (!match) {
+            throw new Error(`Invalid SemVer in package.json: "${version}"`);
+          }
+          const expectedCode = Number(match[1]) * 10000 + Number(match[2]) * 100 + Number(match[3]);
+          const declaredCode = Number(pkg.versionCode || expectedCode);
+          if (declaredCode !== expectedCode) {
+            throw new Error(`package.json versionCode (${declaredCode}) must equal ${expectedCode} for v${version}`);
+          }
+          const versionTs = fs.readFileSync('src/config/version.ts', 'utf8');
+          if (!versionTs.includes(`APP_VERSION = '${version}'`) || !versionTs.includes(`APP_VERSION_CODE = ${expectedCode}`)) {
+            throw new Error('src/config/version.ts is out of sync with package.json');
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${expectedCode}\n`);
+          console.log(`Verified sequential release: v${version} (versionCode ${expectedCode})`);
+          EOF
 
       - name: Accept Android SDK licenses
         run: |
@@ -58,51 +86,33 @@ jobs:
             process.stdout.write(list.join(' '));
           ")
           if [ -n "$NEEDED" ]; then
-            npm install --no-audit --no-fund --legacy-peer-deps $NEEDED
+            npm install --no-save --no-audit --no-fund --legacy-peer-deps $NEEDED
           fi
 
       - name: Initialize and sync Android project
         run: |
-          # TypeScript 7 removed ts.transpileModule, which breaks @capacitor/cli when loading capacitor.config.ts.
-          # Generate capacitor.config.json for the Capacitor CLI step and bypass capacitor.config.ts cleanly.
-          node <<'EOF'
-          const fs = require('fs');
-          const cfg = {
-            appId: 'com.yemen2076.futurehorizons',
-            appName: 'اليمن 2076',
-            webDir: 'dist',
-            android: {
-              allowMixedContent: true,
-              backgroundColor: '#0a0f1c',
-              captureInput: true,
-              webContentsDebuggingEnabled: false,
-            },
-            server: {
-              androidScheme: 'https',
-            },
-            plugins: {
-              SplashScreen: {
-                launchShowDuration: 1200,
-                backgroundColor: '#0a0f1c',
-                showSpinner: false,
-              },
-            },
-          };
-          fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2), 'utf8');
-          EOF
-          if [ -f capacitor.config.ts ]; then
-            mv capacitor.config.ts /tmp/capacitor.config.ts.bak
-          fi
-          trap 'if [ -f /tmp/capacitor.config.ts.bak ]; then mv /tmp/capacitor.config.ts.bak capacitor.config.ts; fi; rm -f capacitor.config.json' EXIT
           if [ ! -d android ]; then
             npx cap add android
           fi
           npx cap sync android
 
-      - name: Lock Android orientation to sensorLandscape
+      - name: Inject sequential versionCode, versionName & sensorLandscape
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
           node <<'EOF'
           const fs = require('fs');
+
+          // 1. Inject versionCode and versionName into android/app/build.gradle
+          const gradlePath = 'android/app/build.gradle';
+          let gradle = fs.readFileSync(gradlePath, 'utf8');
+          gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${process.env.APP_VERSION_CODE}`);
+          gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${process.env.APP_VERSION}"`);
+          fs.writeFileSync(gradlePath, gradle, 'utf8');
+          console.log(`Injected versionCode=${process.env.APP_VERSION_CODE}, versionName="${process.env.APP_VERSION}"`);
+
+          // 2. Lock MainActivity orientation to sensorLandscape
           const manifestPath = 'android/app/src/main/AndroidManifest.xml';
           let xml = fs.readFileSync(manifestPath, 'utf8');
           if (xml.includes('android:screenOrientation=')) {
@@ -120,15 +130,132 @@ jobs:
           console.log('Locked MainActivity orientation to sensorLandscape');
           EOF
 
-      - name: Build Offline Debug APK
-        working-directory: android
+      - name: Generate official Android icons and Splash Screen
         run: |
+          python3 -c "import PIL" 2>/dev/null || pip3 install --break-system-packages --quiet pillow
+          python3 - <<'EOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          src_path = 'resources/icon.png'
+          if not os.path.exists(src_path):
+              src_path = 'public/pwa-512x512.png'
+          img = Image.open(src_path).convert('RGBA')
+          res_dir = 'android/app/src/main/res'
+
+          # 1. Standard & round launcher icons + Adaptive foreground icons
+          densities = {
+              'mdpi': (48, 108),
+              'hdpi': (72, 162),
+              'xhdpi': (96, 216),
+              'xxhdpi': (144, 324),
+              'xxxhdpi': (192, 432),
+          }
+
+          for d, (legacy_sz, fg_sz) in densities.items():
+              mdir = os.path.join(res_dir, f'mipmap-{d}')
+              os.makedirs(mdir, exist_ok=True)
+
+              # Full square ic_launcher.png
+              img.resize((legacy_sz, legacy_sz), Image.Resampling.LANCZOS).save(
+                  os.path.join(mdir, 'ic_launcher.png'), 'PNG', optimize=True
+              )
+
+              # Circular ic_launcher_round.png
+              sq = img.resize((legacy_sz, legacy_sz), Image.Resampling.LANCZOS)
+              cmask = Image.new('L', (legacy_sz, legacy_sz), 0)
+              ImageDraw.Draw(cmask).ellipse((0, 0, legacy_sz - 1, legacy_sz - 1), fill=255)
+              rnd = Image.new('RGBA', (legacy_sz, legacy_sz), (0, 0, 0, 0))
+              rnd.paste(sq, (0, 0), cmask)
+              rnd.save(os.path.join(mdir, 'ic_launcher_round.png'), 'PNG', optimize=True)
+
+              # Adaptive foreground (72% artwork centered in 108dp canvas so mask never clips key details)
+              fg_canvas = Image.new('RGBA', (fg_sz, fg_sz), (10, 15, 28, 255))
+              inner_sz = int(fg_sz * 0.76)
+              inner = img.resize((inner_sz, inner_sz), Image.Resampling.LANCZOS)
+              off = (fg_sz - inner_sz) // 2
+              fg_canvas.paste(inner, (off, off), inner)
+              fg_canvas.save(os.path.join(mdir, 'ic_launcher_foreground.png'), 'PNG', optimize=True)
+
+          # 2. Adaptive icon background color (#0a0f1c)
+          values_dir = os.path.join(res_dir, 'values')
+          os.makedirs(values_dir, exist_ok=True)
+          with open(os.path.join(values_dir, 'ic_launcher_background.xml'), 'w', encoding='utf-8') as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#0A0F1C</color>\n</resources>\n')
+
+          # 3. Replace Capacitor default splash screens with official centered emblem on #0a0f1c
+          for root, _, files in os.walk(res_dir):
+              for fn in files:
+                  if fn == 'splash.png':
+                      sp_path = os.path.join(root, fn)
+                      with Image.open(sp_path) as orig:
+                          w, h = orig.size
+                      splash = Image.new('RGBA', (w, h), (10, 15, 28, 255))
+                      icon_sz = int(min(w, h) * 0.48)
+                      emblem = img.resize((icon_sz, icon_sz), Image.Resampling.LANCZOS)
+                      rmask = Image.new('L', (icon_sz, icon_sz), 0)
+                      ImageDraw.Draw(rmask).rounded_rectangle(
+                          (0, 0, icon_sz - 1, icon_sz - 1), radius=int(icon_sz * 0.22), fill=255
+                      )
+                      splash.paste(emblem, ((w - icon_sz) // 2, (h - icon_sz) // 2), rmask)
+                      splash.convert('RGB').save(sp_path, 'PNG', optimize=True)
+
+          print('Generated all Android mipmap launcher icons & official Splash Screens')
+          EOF
+
+      - name: Build Offline Android APK
+        id: build_apk
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist-apk
+          cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            ./gradlew assembleRelease --no-daemon --stacktrace               -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore"               -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD"               -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS"               -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            cp app/build/outputs/apk/release/app-release.apk "../dist-apk/Yemen2076-v${APP_VERSION}.apk"
+            echo "build_type=release-signed" >> "$GITHUB_OUTPUT"
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk "../dist-apk/Yemen2076-v${APP_VERSION}.apk"
+            echo "build_type=debug-offline" >> "$GITHUB_OUTPUT"
+          fi
+          ls -lh "../dist-apk/Yemen2076-v${APP_VERSION}.apk"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Yemen-2076-Offline-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Yemen2076-v${{ steps.meta.outputs.version }}-APK
+          path: dist-apk/Yemen2076-v${{ steps.meta.outputs.version }}.apk
           retention-days: 30
+
+      - name: Publish Sequential GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          BUILD_TYPE: ${{ steps.build_apk.outputs.build_type }}
+        run: |
+          TAG="v${APP_VERSION}"
+          APK_FILE="dist-apk/Yemen2076-v${APP_VERSION}.apk"
+          NOTES=$(cat <<EON
+          ## اليمن 2076: آفاق المستقبل | Yemen 2076: Future Horizons — ${TAG}
+
+          - **Version Name:** ${APP_VERSION}
+          - **Version Code:** ${APP_VERSION_CODE}
+          - **Package ID:** com.yemen2076.futurehorizons
+          - **Build Type:** ${BUILD_TYPE}
+          - **Commit:** ${GITHUB_SHA::7}
+          EON
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+            gh release edit "$TAG" --title "Yemen 2076 ${TAG} (Build ${APP_VERSION_CODE})" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$APK_FILE"               --title "Yemen 2076 ${TAG} (Build ${APP_VERSION_CODE})"               --notes "$NOTES"
+          fi

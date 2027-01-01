@@ -1,3 +1,5 @@
+import { APP_VERSION } from '../config/version';
+
 /**
  * Future-proof offline-first Asset Manifest & Download-Once Cache Manager.
  * Ready for upcoming province expansion packs (Aden, Ibb, Hadramout, Socotra),
@@ -42,8 +44,8 @@ const META_KEY = 'yemen2076_manifest_meta_v1';
  */
 export const DEFAULT_ASSET_MANIFEST: AssetManifest = {
   schemaVersion: 1,
-  appVersion: '1.0.0',
-  updatedAt: '2026-12-31',
+  appVersion: APP_VERSION,
+  updatedAt: '2027-01-01',
   packs: [
     {
       provinceId: 'sanaa-2076',

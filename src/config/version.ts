@@ -1,10 +1,28 @@
 /**
- * Central application versioning & future OTA / Province Pack update hook.
+ * Central application versioning, official brand identity, and future OTA hook.
+ * Single source of truth synced with package.json & Android Gradle via CI.
  * Strictly offline-safe: remote update checks remain disabled by default.
  */
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
+export const APP_VERSION_CODE = 10001;
 export const BUILD_CHANNEL = 'production' as const;
+
+export const APP_BRAND = {
+  appId: 'com.yemen2076.futurehorizons',
+  nameAr: 'اليمن 2076',
+  nameEn: 'Yemen 2076',
+  subtitleAr: 'آفاق المستقبل',
+  subtitleEn: 'Future Horizons',
+  colors: {
+    background: '#0a0f1c',
+    surface: '#111827',
+    gold: '#fbbf24',
+    goldDeep: '#d97706',
+    cyan: '#06b6d4',
+    text: '#f5efe6',
+  },
+} as const;
 
 export interface UpdateCheckResult {
   checked: boolean;
