@@ -3,15 +3,27 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
+  CloudRain,
   Maximize2,
   Minimize2,
+  Moon,
   Pause,
+  Sparkles,
+  Sun,
+  Sunset,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { CameraViewMode, CityConfig, ControlMode, HudSnapshot, LandmarkNode } from '../types/game';
+import {
+  AtmosphereMode,
+  CameraViewMode,
+  CityConfig,
+  ControlMode,
+  HudSnapshot,
+  LandmarkNode,
+} from '../types/game';
 import { formatRaceTime } from '../engine/gameRules';
 import { GpsMiniMap } from './GpsMiniMap';
 import { SteeringWheel } from './SteeringWheel';
@@ -26,6 +38,8 @@ interface HUDProps {
   autoAccelerate: boolean;
   cameraMode: CameraViewMode;
   onCycleCamera: () => void;
+  atmosphereMode: AtmosphereMode;
+  onCycleAtmosphere: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onToggleMute: () => void;
@@ -43,6 +57,8 @@ export const HUD: React.FC<HUDProps> = ({
   autoAccelerate,
   cameraMode,
   onCycleCamera,
+  atmosphereMode,
+  onCycleAtmosphere,
   isFullscreen,
   onToggleFullscreen,
   onToggleMute,
@@ -158,6 +174,41 @@ export const HUD: React.FC<HUDProps> = ({
                     : language === 'ar'
                       ? 'خلفية'
                       : 'Chase'}
+              </span>
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-atmosphere-btn"
+              aria-label={t.atmosphere}
+              title={t.atmosphere}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCycleAtmosphere();
+              }}
+              className="game-surface flex h-9 px-2 sm:h-10 sm:px-2.5 [@media(max-height:500px)]:h-8 items-center justify-center gap-1 rounded-xl text-[#f5efe6] hover:bg-white/12"
+            >
+              {atmosphereMode === 'sunset' ? (
+                <Sunset className="h-4 w-4 text-amber-400" />
+              ) : atmosphereMode === 'night' ? (
+                <Moon className="h-4 w-4 text-indigo-300" />
+              ) : atmosphereMode === 'rain' ? (
+                <CloudRain className="h-4 w-4 text-cyan-300" />
+              ) : atmosphereMode === 'day' ? (
+                <Sun className="h-4 w-4 text-yellow-300" />
+              ) : (
+                <Sparkles className="h-4 w-4 text-amber-300" />
+              )}
+              <span className="hidden sm:inline [@media(max-height:500px)]:hidden text-[10px] font-bold whitespace-nowrap">
+                {atmosphereMode === 'sunset'
+                  ? t.atmoSunset
+                  : atmosphereMode === 'night'
+                    ? t.atmoNight
+                    : atmosphereMode === 'rain'
+                      ? t.atmoRain
+                      : atmosphereMode === 'day'
+                        ? t.atmoDay
+                        : t.atmoAuto}
               </span>
             </button>
           </div>
@@ -305,45 +356,84 @@ export const HUD: React.FC<HUDProps> = ({
             <div className="flex-1" />
           )}
 
-          {/* Top-Right Speedometer with Sim-Cade Gear & RPM bar */}
-          <div
-            className="rounded-xl px-2.5 py-1.5 min-w-[100px] sm:min-w-[122px] text-center"
-            style={{
-              backgroundColor: 'rgba(14, 16, 22, 0.74)',
-              border: '1px solid rgba(245, 158, 11, 0.35)',
-            }}
-          >
-            <div className="flex items-baseline justify-center gap-1.5">
+          {/* Top-Right Curved SVG RPM Tachometer Arc Gauge (Image 4 style) */}
+          {(() => {
+            const rpm = Math.max(0.06, Math.min(1, snapshot.rpmRatio));
+            // 210° semicircular arc sweeping from left (-195°) to right (+15°), r=36, circumference arc ≈ 132px
+            const arcLen = 132;
+            const dashOffset = arcLen * (1 - rpm);
+            const arcColor =
+              rpm > 0.85 ? '#fb7185' : snapshot.nitroActive ? '#22d3ee' : '#fbbf24';
+            return (
               <div
-                data-testid="hud-speed"
-                className={`font-numeral text-xl sm:text-2xl font-black leading-none ${
-                  snapshot.nitroActive ? 'text-cyan-300' : 'text-[#fff9ee]'
-                }`}
+                className="relative flex flex-col items-center rounded-2xl px-2 py-1 min-w-[98px] sm:min-w-[116px] [@media(max-height:500px)]:px-1.5 [@media(max-height:500px)]:py-0.5 [@media(max-height:500px)]:min-w-[90px]"
+                style={{
+                  backgroundColor: 'rgba(10, 14, 22, 0.82)',
+                  border: '1px solid rgba(56, 189, 248, 0.36)',
+                  boxShadow: snapshot.nitroActive
+                    ? '0 0 16px rgba(34, 211, 238, 0.28)'
+                    : '0 4px 14px rgba(0, 0, 0, 0.32)',
+                }}
               >
-                {snapshot.speedKmh}
+                <div className="relative flex h-[54px] w-[86px] sm:h-[62px] sm:w-[98px] [@media(max-height:500px)]:h-[48px] [@media(max-height:500px)]:w-[78px] items-end justify-center">
+                  <svg viewBox="0 0 100 66" className="absolute inset-0 h-full w-full overflow-visible">
+                    <path
+                      d="M 12 56 A 38 38 0 1 1 88 56"
+                      fill="none"
+                      stroke="rgba(148,163,184,0.22)"
+                      strokeWidth="6"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M 12 56 A 38 38 0 1 1 88 56"
+                      fill="none"
+                      stroke={arcColor}
+                      strokeWidth="6"
+                      strokeLinecap="round"
+                      strokeDasharray={arcLen}
+                      strokeDashoffset={dashOffset}
+                      style={{ transition: 'stroke-dashoffset 70ms linear, stroke 120ms ease' }}
+                    />
+                    <path
+                      d="M 74 22 A 38 38 0 0 1 88 56"
+                      fill="none"
+                      stroke="rgba(244,63,94,0.45)"
+                      strokeWidth="2"
+                      strokeDasharray="3 3"
+                    />
+                  </svg>
+                  <div className="relative z-10 flex flex-col items-center pb-0.5 leading-none">
+                    <div
+                      data-testid="hud-speed"
+                      className={`font-numeral text-xl sm:text-2xl [@media(max-height:500px)]:text-lg font-black leading-none ${
+                        snapshot.nitroActive ? 'text-cyan-300' : 'text-[#fff9ee]'
+                      }`}
+                    >
+                      {snapshot.speedKmh}
+                    </div>
+                    <span className="mt-0.5 text-[8px] font-bold text-[#c9bfa9] leading-none">
+                      {t.speedUnit}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-0.5 flex w-full items-center justify-between gap-1 text-[9px] font-semibold leading-none">
+                  <span className="font-numeral rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-300 leading-none">
+                    {snapshot.isReversing
+                      ? 'R'
+                      : snapshot.gear <= 1 && snapshot.rpmRatio > 0.14
+                        ? `G${snapshot.gear}`
+                        : snapshot.gear <= 1
+                          ? 'N'
+                          : `G${snapshot.gear}`}
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300">
+                    <Zap className="h-2.5 w-2.5 shrink-0" />
+                    <span className="font-numeral">{snapshot.orbsCollected}</span>
+                  </span>
+                </div>
               </div>
-              <span
-                className="font-numeral rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-extrabold text-amber-300 leading-none"
-              >
-                {snapshot.isReversing ? 'R' : snapshot.gear <= 1 && snapshot.rpmRatio > 0.14 ? `G${snapshot.gear}` : snapshot.gear <= 1 ? 'N' : `G${snapshot.gear}`}
-              </span>
-            </div>
-            <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/12">
-              <div
-                className={`h-full rounded-full transition-all duration-75 ${
-                  snapshot.rpmRatio > 0.85 ? 'bg-rose-400' : snapshot.nitroActive ? 'bg-cyan-300' : 'bg-amber-400'
-                }`}
-                style={{ width: `${Math.min(100, Math.max(6, snapshot.rpmRatio * 100))}%` }}
-              />
-            </div>
-            <div className="mt-1 flex items-center justify-between gap-1.5 text-[9px] font-semibold text-[#c9bfa9] leading-none">
-              <span>{t.speedUnit}</span>
-              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-300">
-                <Zap className="h-2.5 w-2.5 shrink-0" />
-                <span className="font-numeral">{snapshot.orbsCollected}</span>
-              </span>
-            </div>
-          </div>
+            );
+          })()}
         </div>
       </div>
 

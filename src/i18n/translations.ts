@@ -94,6 +94,13 @@ export interface Translations {
   nearMisses: string;
   surfaceShoulder: string;
   surfaceHeritage: string;
+  atmosphere: string;
+  atmoAuto: string;
+  atmoSunset: string;
+  atmoNight: string;
+  atmoRain: string;
+  atmoDay: string;
+  grandPrixStart: string;
 }
 
 export const translations: Record<Language, Translations> = {
@@ -191,6 +198,13 @@ export const translations: Record<Language, Translations> = {
     nearMisses: 'التفادي القريب',
     surfaceShoulder: 'حافة ترابية',
     surfaceHeritage: 'حجر صنعاء القديمة',
+    atmosphere: 'الأجواء والطقس',
+    atmoAuto: 'تلقائي',
+    atmoSunset: 'غروب',
+    atmoNight: 'ليل',
+    atmoRain: 'مطر',
+    atmoDay: 'نهار',
+    grandPrixStart: 'جائزة صنعاء الكبرى 2076',
   },
   en: {
     appName: 'Yemen 2076',
@@ -286,5 +300,12 @@ export const translations: Record<Language, Translations> = {
     nearMisses: 'Near Misses',
     surfaceShoulder: 'Dusty Shoulder',
     surfaceHeritage: 'Old Sanaa Stone',
+    atmosphere: 'Atmosphere & Weather',
+    atmoAuto: 'Auto',
+    atmoSunset: 'Sunset',
+    atmoNight: 'Night',
+    atmoRain: 'Rain',
+    atmoDay: 'Day',
+    grandPrixStart: 'SANAA GRAND PRIX 2076',
   },
 };

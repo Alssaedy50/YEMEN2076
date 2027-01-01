@@ -6,6 +6,7 @@ export const DEFAULT_SAVE: SaveData = {
   language: 'ar',
   graphicsQuality: 'high',
   controlMode: 'arrows',
+  atmosphereMode: 'auto',
   autoAccelerate: false,
   selectedVehicleId: 'al-sanaani-e4',
   musicMuted: false,
@@ -20,11 +21,17 @@ export function loadSaveData(): SaveData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SAVE };
-    const parsed = JSON.parse(raw) as Partial<SaveData> & { controlMode?: string };
+    const parsed = JSON.parse(raw) as Partial<SaveData> & { controlMode?: string; atmosphereMode?: string };
     let mode: SaveData['controlMode'] = 'arrows';
     if (parsed.controlMode === 'wheel') mode = 'wheel';
     else if (parsed.controlMode === 'gyro') mode = 'gyro';
     else mode = 'arrows'; // migrates legacy 'touch' cleanly
+
+    const allowedAtmo = ['auto', 'sunset', 'night', 'rain', 'day'];
+    const atmosphereMode: SaveData['atmosphereMode'] =
+      typeof parsed.atmosphereMode === 'string' && allowedAtmo.includes(parsed.atmosphereMode)
+        ? (parsed.atmosphereMode as SaveData['atmosphereMode'])
+        : 'auto';
 
     const allowedVehicles = ['al-sanaani-e4', 'shibam-gt', 'socotra-ev'];
     const selectedVehicleId =
@@ -41,6 +48,7 @@ export function loadSaveData(): SaveData {
           ? parsed.graphicsQuality
           : 'high',
       controlMode: mode,
+      atmosphereMode,
       autoAccelerate: Boolean(parsed.autoAccelerate),
       selectedVehicleId,
       musicMuted: Boolean(parsed.musicMuted),

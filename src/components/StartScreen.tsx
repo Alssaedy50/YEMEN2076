@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { ProvincePreview, SaveData } from '../types/game';
-import { getVehicleById, YEMEN_PROVINCES } from '../data/cities/sanaa2076';
+import { getVehicleById, SANAA_2076, YEMEN_PROVINCES } from '../data/cities/sanaa2076';
 import { formatRaceTime } from '../engine/gameRules';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { isNativeAndroid } from '../utils/appUpdater';
@@ -291,7 +291,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   <span>
                     {t.landmarks}:{' '}
                     <strong className="font-numeral text-amber-300">
-                      {save.discoveredLandmarks.length}/5
+                      {save.discoveredLandmarks.length}/{SANAA_2076.landmarks.length}
                     </strong>
                   </span>
                 </div>

@@ -13,6 +13,7 @@ import { getVehicleById, SANAA_2076 } from './data/cities/sanaa2076';
 import { SceneManager } from './engine/SceneManager';
 import { I18nProvider } from './i18n/I18nContext';
 import {
+  AtmosphereMode,
   CameraViewMode,
   ControlMode,
   GameState,
@@ -108,6 +109,16 @@ function GameShell() {
     const next = sceneRef.current?.cycleCameraMode();
     if (next) setCameraMode(next);
   }, []);
+
+  const handleCycleAtmosphere = useCallback(() => {
+    const order: AtmosphereMode[] = ['auto', 'sunset', 'rain', 'night', 'day'];
+    updateSave((prev) => {
+      const idx = order.indexOf(prev.atmosphereMode);
+      const next = order[(idx + 1) % order.length];
+      sceneRef.current?.setAtmosphereMode(next);
+      return { ...prev, atmosphereMode: next };
+    });
+  }, [updateSave]);
 
   useEffect(() => {
     const sm = new SoundManager(saveRef.current.musicMuted, saveRef.current.sfxMuted);
@@ -210,6 +221,7 @@ function GameShell() {
       },
     });
     manager.setAutoAccelerate(saveRef.current.autoAccelerate);
+    manager.setAtmosphereMode(saveRef.current.atmosphereMode);
     sceneRef.current = manager;
 
     const params = new URLSearchParams(window.location.search);
@@ -231,6 +243,10 @@ function GameShell() {
   useEffect(() => {
     sceneRef.current?.applyGraphicsQuality(save.graphicsQuality);
   }, [save.graphicsQuality]);
+
+  useEffect(() => {
+    sceneRef.current?.setAtmosphereMode(save.atmosphereMode);
+  }, [save.atmosphereMode]);
 
   useEffect(() => {
     sceneRef.current?.setAutoAccelerate(save.autoAccelerate);
@@ -425,6 +441,8 @@ function GameShell() {
             autoAccelerate={save.autoAccelerate}
             cameraMode={cameraMode}
             onCycleCamera={handleCycleCamera}
+            atmosphereMode={save.atmosphereMode}
+            onCycleAtmosphere={handleCycleAtmosphere}
             isFullscreen={isFullscreen}
             onToggleFullscreen={handleToggleFullscreen}
             onToggleMute={handleToggleMuteAll}
@@ -466,6 +484,10 @@ function GameShell() {
           quality={save.graphicsQuality}
           onQualityChange={(q: GraphicsQuality) =>
             updateSave((prev) => ({ ...prev, graphicsQuality: q }))
+          }
+          atmosphereMode={save.atmosphereMode}
+          onAtmosphereChange={(mode: AtmosphereMode) =>
+            updateSave((prev) => ({ ...prev, atmosphereMode: mode }))
           }
           musicMuted={save.musicMuted}
           sfxMuted={save.sfxMuted}

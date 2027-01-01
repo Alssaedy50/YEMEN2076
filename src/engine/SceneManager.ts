@@ -5,6 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
+  AtmosphereMode,
   CameraViewMode,
   CityConfig,
   GameState,
@@ -37,7 +38,7 @@ import { buildCityWorld, BuiltCityWorld } from './ProceduralRoadBuilder';
 import { TrafficAI } from './TrafficAI';
 import { buildPlayerSUV, BuiltPlayerVehicle } from './VehicleBuilder';
 import { LoadedGlbVehicle, tryLoadVehicleGlb } from './VehicleModelLoader';
-import { LIGHTING_CONFIG } from './lightingConfig';
+import { ATMOSPHERE_PRESETS, LIGHTING_CONFIG, ResolvedAtmosphere } from './lightingConfig';
 
 export interface SceneManagerCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -112,6 +113,19 @@ export class SceneManager {
 
   private state: GameState = 'title';
   private cameraMode: CameraViewMode = 'chase';
+  private atmosphereMode: AtmosphereMode = 'auto';
+  private activeSkyKey: ResolvedAtmosphere = 'sunset';
+  private appliedSkyKey: ResolvedAtmosphere | null = null;
+  private pmrem: THREE.PMREMGenerator;
+  private skyLoader = new THREE.TextureLoader();
+  private skyCache = new Map<ResolvedAtmosphere, { skyTex: THREE.Texture; envTex: THREE.Texture }>();
+  private loadingSkyKeys = new Set<ResolvedAtmosphere>();
+  private defaultEnvTex: THREE.Texture | null = null;
+  private rainLines: THREE.LineSegments;
+  private rainMaterial: THREE.LineBasicMaterial;
+  private rainOffsets: Float32Array;
+  private rainCount = 380;
+  private isWetRoad = false;
   private graphicsQuality: GraphicsQuality = 'high';
   private autoAccelerate = false;
   private vehicleState: FreeDriveState = createInitialFreeDriveState();
@@ -151,6 +165,7 @@ export class SceneManager {
   private wheelRotation = 0;
   private exhaustSpawnAccum = 0;
   private driftSmokeAccum = 0;
+  private driftSparkAccum = 0;
 
   constructor(params: {
     container: HTMLElement;
@@ -199,11 +214,12 @@ export class SceneManager {
     // Camera
     this.camera = new THREE.PerspectiveCamera(62, width / height, 0.4, 620);
 
-    // Mandatory studio environment reflection map via RoomEnvironment + PMREMGenerator (controlled to prevent glare)
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    // Studio fallback envMap until equirectangular HDRI-style skybox WebP finishes loading
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.pmrem.compileEquirectangularShader();
+    this.defaultEnvTex = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.defaultEnvTex;
     this.scene.environmentIntensity = LIGHTING_CONFIG.envMapIntensity;
-    pmrem.dispose();
 
     // Rich multi-stop sky dome shader (warm golden sunset -> deep twilight indigo with glowing stars)
     this.skyMat = new THREE.ShaderMaterial({
@@ -351,6 +367,35 @@ export class SceneManager {
     this.particles = new ParticlePool(96);
     this.scene.add(this.particles.mesh);
 
+    // Lightweight 3D falling rain streaks wrapping smoothly around the camera in Rain mode
+    this.rainOffsets = new Float32Array(this.rainCount * 3);
+    const rainVerts = new Float32Array(this.rainCount * 2 * 3);
+    for (let i = 0; i < this.rainCount; i++) {
+      this.rainOffsets[i * 3] = (Math.random() - 0.5) * 62;
+      this.rainOffsets[i * 3 + 1] = Math.random() * 28;
+      this.rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * 62;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainVerts, 3));
+    this.rainMaterial = new THREE.LineBasicMaterial({
+      color: '#cfe2f3',
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainMaterial);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+
+    // Begin async offline WebP skybox + PMREM reflection loading (fallback shader covers frame 0)
+    this.ensureSkyboxLoaded('sunset');
+    if (!this.isSoftwareGl) {
+      this.ensureSkyboxLoaded('rain');
+      this.ensureSkyboxLoaded('night');
+      this.ensureSkyboxLoaded('day');
+    }
+
     this.applyGraphicsQuality(this.graphicsQuality);
     this.updateDynamicLighting(0);
     this.updateAmbientAnimations(0);
@@ -423,6 +468,7 @@ export class SceneManager {
         ? LIGHTING_CONFIG.vehicle.glassEnvMapIntensity.medium
         : LIGHTING_CONFIG.vehicle.glassEnvMapIntensity.high;
     this.world.dustPoints.visible = !isLow;
+    this.rainLines.visible = this.isWetRoad && !isLow;
     this.world.dustMaterial.opacity = isMed
       ? LIGHTING_CONFIG.dust.opacityMedium
       : LIGHTING_CONFIG.dust.opacityHigh;
@@ -472,6 +518,60 @@ export class SceneManager {
 
   public getCameraMode(): CameraViewMode {
     return this.cameraMode;
+  }
+
+  public setAtmosphereMode(mode: AtmosphereMode): void {
+    this.atmosphereMode = mode;
+    const progress = getLightingProgress(
+      this.vehicleState.currentRoadId === 'main'
+        ? this.vehicleState.distanceMeters
+        : clamp(-this.vehicleState.worldZ, 0, this.city.totalMeters),
+      this.city.totalMeters,
+    );
+    this.updateDynamicLighting(progress);
+  }
+
+  public getAtmosphereMode(): AtmosphereMode {
+    return this.atmosphereMode;
+  }
+
+  private resolveAtmosphere(progress: number): ResolvedAtmosphere {
+    if (this.atmosphereMode !== 'auto') return this.atmosphereMode;
+    return progress >= 0.56 ? 'night' : 'sunset';
+  }
+
+  private ensureSkyboxLoaded(key: ResolvedAtmosphere): void {
+    if (this.skyCache.has(key) || this.loadingSkyKeys.has(key) || this.disposed) return;
+    this.loadingSkyKeys.add(key);
+    const preset = ATMOSPHERE_PRESETS[key];
+    this.skyLoader.load(
+      preset.skyUrl,
+      (tex) => {
+        this.loadingSkyKeys.delete(key);
+        if (this.disposed) {
+          tex.dispose();
+          return;
+        }
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const envTex = this.pmrem.fromEquirectangular(tex).texture;
+        this.skyCache.set(key, { skyTex: tex, envTex });
+        if (this.activeSkyKey === key) {
+          this.appliedSkyKey = null;
+          const progress = getLightingProgress(
+            this.vehicleState.currentRoadId === 'main'
+              ? this.vehicleState.distanceMeters
+              : clamp(-this.vehicleState.worldZ, 0, this.city.totalMeters),
+            this.city.totalMeters,
+          );
+          this.updateDynamicLighting(progress);
+        }
+      },
+      undefined,
+      () => {
+        this.loadingSkyKeys.delete(key);
+      },
+    );
   }
 
   public setAutoAccelerate(enabled: boolean): void {
@@ -628,62 +728,136 @@ export class SceneManager {
   }
 
   private updateDynamicLighting(progress: number): void {
+    const resolved = this.resolveAtmosphere(progress);
+    this.activeSkyKey = resolved;
+    this.ensureSkyboxLoaded(resolved);
+    const preset = ATMOSPHERE_PRESETS[resolved];
+
     const start = this.city.lightingStart;
     const end = this.city.lightingEnd;
+    const useAutoBlend = this.atmosphereMode === 'auto';
 
-    _tmpColA.set(start.skyTop);
-    _tmpColB.set(end.skyTop);
-    this.skyMat.uniforms.uTopColor.value.copy(_tmpColA).lerp(_tmpColB, progress);
+    _tmpColA.set(useAutoBlend ? start.skyTop : preset.fogColor);
+    _tmpColB.set(useAutoBlend ? end.skyTop : preset.fogColor);
+    this.skyMat.uniforms.uTopColor.value.copy(_tmpColA).lerp(_tmpColB, useAutoBlend ? progress : 0);
 
-    _tmpColA.set('#5e6288');
-    _tmpColB.set('#1f326e');
-    this.skyMat.uniforms.uMidColor.value.copy(_tmpColA).lerp(_tmpColB, progress);
+    _tmpColA.set(useAutoBlend ? '#5e6288' : preset.hemiSky);
+    _tmpColB.set(useAutoBlend ? '#1f326e' : preset.hemiSky);
+    this.skyMat.uniforms.uMidColor.value.copy(_tmpColA).lerp(_tmpColB, useAutoBlend ? progress : 0);
 
-    _tmpColA.set(start.skyHorizon);
-    _tmpColB.set(end.skyHorizon);
-    this.skyMat.uniforms.uHorizonColor.value.copy(_tmpColA).lerp(_tmpColB, progress);
+    _tmpColA.set(useAutoBlend ? start.skyHorizon : preset.sunColor);
+    _tmpColB.set(useAutoBlend ? end.skyHorizon : preset.sunColor);
+    this.skyMat.uniforms.uHorizonColor.value.copy(_tmpColA).lerp(_tmpColB, useAutoBlend ? progress : 0);
 
-    this.skyMat.uniforms.uNightFactor.value = progress;
+    this.skyMat.uniforms.uNightFactor.value = useAutoBlend
+      ? progress
+      : resolved === 'night'
+        ? 1.0
+        : resolved === 'rain'
+          ? 0.55
+          : resolved === 'day'
+            ? 0.0
+            : 0.25;
 
-    _tmpColA.set(start.fogColor);
-    _tmpColB.set(end.fogColor);
-    this.fog.color.copy(_tmpColA).lerp(_tmpColB, progress);
-    this.fog.density = THREE.MathUtils.lerp(start.fogDensity, end.fogDensity, progress);
-    this.scene.background = this.fog.color;
+    if (useAutoBlend) {
+      _tmpColA.set(start.fogColor);
+      _tmpColB.set(end.fogColor);
+      this.fog.color.copy(_tmpColA).lerp(_tmpColB, progress);
+      this.fog.density = THREE.MathUtils.lerp(start.fogDensity, end.fogDensity, progress);
+    } else {
+      this.fog.color.set(preset.fogColor);
+      this.fog.density = preset.fogDensity;
+    }
 
-    this.currentSunOffset.set(
-      THREE.MathUtils.lerp(start.sunPosition[0], end.sunPosition[0], progress),
-      THREE.MathUtils.lerp(start.sunPosition[1], end.sunPosition[1], progress),
-      THREE.MathUtils.lerp(start.sunPosition[2], end.sunPosition[2], progress),
-    );
-    _tmpColA.set(start.sunColor);
-    _tmpColB.set(end.sunColor);
-    this.sunLight.color.copy(_tmpColA).lerp(_tmpColB, progress);
+    // Apply loaded equirectangular skybox & PMREM reflections when available (fallback to shader skyDome before load)
+    const cachedSky = this.skyCache.get(resolved);
+    if (cachedSky) {
+      if (this.appliedSkyKey !== resolved) {
+        this.scene.background = cachedSky.skyTex;
+        this.scene.environment = cachedSky.envTex;
+        this.appliedSkyKey = resolved;
+      }
+      this.scene.backgroundIntensity = preset.backgroundIntensity;
+      this.scene.environmentIntensity = preset.envMapIntensity;
+      this.skyDome.visible = false;
+    } else {
+      this.scene.background = this.fog.color;
+      this.skyDome.visible = true;
+    }
+
+    if (useAutoBlend) {
+      this.currentSunOffset.set(
+        THREE.MathUtils.lerp(start.sunPosition[0], end.sunPosition[0], progress),
+        THREE.MathUtils.lerp(start.sunPosition[1], end.sunPosition[1], progress),
+        THREE.MathUtils.lerp(start.sunPosition[2], end.sunPosition[2], progress),
+      );
+      _tmpColA.set(start.sunColor);
+      _tmpColB.set(end.sunColor);
+      this.sunLight.color.copy(_tmpColA).lerp(_tmpColB, progress);
+      this.sunLight.intensity = THREE.MathUtils.lerp(start.sunIntensity, end.sunIntensity, progress);
+
+      _tmpColA.set(start.hemiSky);
+      _tmpColB.set(end.hemiSky);
+      this.hemiLight.color.copy(_tmpColA).lerp(_tmpColB, progress);
+
+      _tmpColA.set(start.hemiGround);
+      _tmpColB.set(end.hemiGround);
+      this.hemiLight.groundColor.copy(_tmpColA).lerp(_tmpColB, progress);
+      this.hemiLight.intensity = THREE.MathUtils.lerp(start.hemiIntensity, end.hemiIntensity, progress);
+    } else {
+      this.currentSunOffset.set(...preset.sunPosition);
+      this.sunLight.color.set(preset.sunColor);
+      this.sunLight.intensity = preset.sunIntensity;
+      this.hemiLight.color.set(preset.hemiSky);
+      this.hemiLight.groundColor.set(preset.hemiGround);
+      this.hemiLight.intensity = preset.hemiIntensity;
+    }
+
     this.skyMat.uniforms.uSunColor.value.copy(this.sunLight.color);
     const sunDir = this.skyMat.uniforms.uSunDir.value as THREE.Vector3;
     sunDir.copy(this.currentSunOffset).normalize();
-    this.sunLight.intensity = THREE.MathUtils.lerp(start.sunIntensity, end.sunIntensity, progress);
 
-    _tmpColA.set(start.hemiSky);
-    _tmpColB.set(end.hemiSky);
-    this.hemiLight.color.copy(_tmpColA).lerp(_tmpColB, progress);
+    // Tone mapping & Selective Bloom calibration (threshold always >= 0.90 to avoid whiteout)
+    this.renderer.toneMappingExposure = preset.toneMappingExposure;
+    if (this.bloomPass) {
+      this.bloomPass.threshold = preset.bloomThreshold;
+      this.bloomPass.strength =
+        this.graphicsQuality === 'medium'
+          ? preset.bloomStrengthMedium
+          : preset.bloomStrengthHigh;
+    }
 
-    _tmpColA.set(start.hemiGround);
-    _tmpColB.set(end.hemiGround);
-    this.hemiLight.groundColor.copy(_tmpColA).lerp(_tmpColB, progress);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(start.hemiIntensity, end.hemiIntensity, progress);
+    // Wet rain-slick asphalt reflections vs dry matte-satin asphalt
+    const wantWet = resolved === 'rain';
+    if (this.isWetRoad !== wantWet) {
+      this.isWetRoad = wantWet;
+      this.world.roadMat.roughnessMap = wantWet ? this.world.wetRoughTex : this.world.dryRoughTex;
+      this.world.roadMat.needsUpdate = true;
+    }
+    this.world.roadMat.color.set(preset.asphalt.color);
+    this.world.roadMat.roughness = preset.asphalt.roughness;
+    this.world.roadMat.metalness = preset.asphalt.metalness;
+    this.world.roadMat.envMapIntensity = preset.asphalt.envMapIntensity;
 
-    // Increase neon Qamariyah / road emissive intensity & volumetric LED cones as twilight deepens
-    const glowFactor = THREE.MathUtils.lerp(start.emissiveScale, end.emissiveScale, progress);
+    // 3D rain streaks visible only in Rain mode on Medium/High graphics
+    this.rainLines.visible = wantWet && this.graphicsQuality !== 'low';
+
+    // Increase neon Qamariyah / road emissive intensity & volumetric LED cones per atmosphere
+    const glowFactor = useAutoBlend
+      ? THREE.MathUtils.lerp(start.emissiveScale, end.emissiveScale, progress)
+      : preset.emissiveScale;
     for (const m of this.world.emissiveMaterials) {
       if (!m.userData.baseEmissive) m.userData.baseEmissive = m.emissiveIntensity;
       m.emissiveIntensity = (m.userData.baseEmissive as number) * glowFactor;
     }
-    this.player.headlightConeMat.opacity = THREE.MathUtils.lerp(0.024, 0.08, progress);
+    this.player.headlightConeMat.opacity = useAutoBlend
+      ? THREE.MathUtils.lerp(0.024, 0.085, progress)
+      : preset.headlightOpacity;
     this.world.dustMaterial.opacity =
       (this.graphicsQuality === 'medium'
         ? LIGHTING_CONFIG.dust.opacityMedium
-        : LIGHTING_CONFIG.dust.opacityHigh) * THREE.MathUtils.lerp(1.0, 0.45, progress);
+        : LIGHTING_CONFIG.dust.opacityHigh) *
+      (useAutoBlend ? THREE.MathUtils.lerp(1.0, 0.45, progress) : preset.dustOpacityScale);
   }
 
   private syncPlayerTransform(): void {
@@ -927,6 +1101,66 @@ export class SceneManager {
     if (this.world.dustPoints.visible) {
       this.world.dustPoints.position.y = Math.sin(this.elapsedReal * 0.35) * 0.85;
     }
+
+    // Circling spotlight drones patrolling above Bab Al-Yemen
+    for (const drone of this.world.spotlightDrones) {
+      const ang = (drone.userData.baseAngle as number) + this.elapsedReal * 0.36;
+      const rx = drone.userData.radiusX as number;
+      const rz = drone.userData.radiusZ as number;
+      const by = drone.userData.baseY as number;
+      drone.position.set(Math.cos(ang) * rx, by + Math.sin(ang * 2) * 2.2, 10 + Math.sin(ang) * rz);
+      drone.rotation.z = Math.cos(ang) * 0.24;
+      drone.rotation.x = Math.sin(ang) * 0.16;
+    }
+
+    // Sanaa Grand Prix 2076 5-light start gantry (glowing red on title/countdown, emerald once running!)
+    if (this.world.startLights.length > 0) {
+      const isGo = this.state === 'playing' && this.runElapsed > 0.4;
+      const pulse = 1.05 + Math.sin(this.elapsedReal * 4.5) * 0.25;
+      this.world.startLights.forEach((mat, idx) => {
+        if (isGo) {
+          mat.color.set('#22c55e');
+          mat.emissive.set('#22c55e');
+          mat.emissiveIntensity = 0.85;
+        } else {
+          const lit = this.state !== 'playing' || this.runElapsed * 12 >= idx;
+          mat.color.set('#ef4444');
+          mat.emissive.set('#ef4444');
+          mat.emissiveIntensity = lit ? 1.3 * pulse : 0.18;
+        }
+      });
+    }
+
+    // Animated falling rain streaks anchored seamlessly around active camera
+    if (this.rainLines.visible) {
+      const posAttr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const cx = this.camera.position.x;
+      const cy = this.camera.position.y;
+      const cz = this.camera.position.z;
+      const fallSpeed = 34;
+      const windX = 2.8;
+      for (let i = 0; i < this.rainCount; i++) {
+        let oy = this.rainOffsets[i * 3 + 1] - fallSpeed * dt;
+        let ox = this.rainOffsets[i * 3] + windX * dt;
+        const oz = this.rainOffsets[i * 3 + 2];
+        if (oy < -8) oy += 32;
+        if (ox > 31) ox -= 62;
+        this.rainOffsets[i * 3] = ox;
+        this.rainOffsets[i * 3 + 1] = oy;
+        const baseIdx = i * 6;
+        const wx = cx + ox;
+        const wy = cy + oy;
+        const wz = cz + oz;
+        arr[baseIdx] = wx;
+        arr[baseIdx + 1] = wy;
+        arr[baseIdx + 2] = wz;
+        arr[baseIdx + 3] = wx - 0.12;
+        arr[baseIdx + 4] = wy + 1.55;
+        arr[baseIdx + 5] = wz + 0.08;
+      }
+      posAttr.needsUpdate = true;
+    }
   }
 
   private tick = (now: number): void => {
@@ -1045,27 +1279,45 @@ export class SceneManager {
         }
       }
 
-      // Tire smoke / desert shoulder dust when drifting or clipping dusty edges
+      // Tire smoke / desert shoulder dust & golden drift spark showers when carving hard corners
       if (
         !this.vehicleState.isAirborne &&
-        (this.vehicleState.driftIntensity > 0.3 ||
+        (this.vehicleState.driftIntensity > 0.28 ||
           (this.vehicleState.surfaceType === 'shoulder' && Math.abs(this.vehicleState.speed) > 14))
       ) {
         this.driftSmokeAccum += dt;
-        if (this.driftSmokeAccum > 0.04) {
+        if (this.driftSmokeAccum > 0.032) {
           this.driftSmokeAccum = 0;
           const smokeCol = this.vehicleState.surfaceType === 'shoulder' ? 0xd2a46d : 0xdbe4ee;
           this.player.exhaustLeft.getWorldPosition(_pOrigin);
           _pOrigin.x -= 0.42;
           _pOrigin.y = 0.25;
-          _pVel.set((Math.random() - 0.5) * 2.4, 0.8 + Math.random() * 1.4, (Math.random() - 0.5) * 2.4);
-          this.particles.spawn(_pOrigin, _pVel, smokeCol, 0.95, 0.38);
+          _pVel.set((Math.random() - 0.5) * 3.1, 1.0 + Math.random() * 1.8, (Math.random() - 0.5) * 3.1);
+          this.particles.spawn(_pOrigin, _pVel, smokeCol, 1.15, 0.44);
 
           this.player.exhaustRight.getWorldPosition(_pOrigin);
           _pOrigin.x += 0.42;
           _pOrigin.y = 0.25;
-          _pVel.set((Math.random() - 0.5) * 2.4, 0.9 + Math.random() * 1.5, (Math.random() - 0.5) * 2.4);
-          this.particles.spawn(_pOrigin, _pVel, smokeCol, 0.95, 0.38);
+          _pVel.set((Math.random() - 0.5) * 3.1, 1.1 + Math.random() * 1.9, (Math.random() - 0.5) * 3.1);
+          this.particles.spawn(_pOrigin, _pVel, smokeCol, 1.15, 0.44);
+        }
+
+        if (this.vehicleState.driftIntensity > 0.34 && Math.abs(this.vehicleState.speed) > 18) {
+          this.driftSparkAccum += dt;
+          if (this.driftSparkAccum > 0.028) {
+            this.driftSparkAccum = 0;
+            this.player.exhaustLeft.getWorldPosition(_pOrigin);
+            _pOrigin.x -= 0.46;
+            _pOrigin.y = 0.16;
+            _pVel.set((Math.random() - 0.5) * 7.5, 2.2 + Math.random() * 3.8, (Math.random() - 0.5) * 6.5);
+            this.particles.spawn(_pOrigin, _pVel, Math.random() > 0.4 ? 0xfbbf24 : 0xf97316, 0.55, 0.24);
+
+            this.player.exhaustRight.getWorldPosition(_pOrigin);
+            _pOrigin.x += 0.46;
+            _pOrigin.y = 0.16;
+            _pVel.set((Math.random() - 0.5) * 7.5, 2.2 + Math.random() * 3.8, (Math.random() - 0.5) * 6.5);
+            this.particles.spawn(_pOrigin, _pVel, Math.random() > 0.4 ? 0xfbbf24 : 0xf97316, 0.55, 0.24);
+          }
         }
       }
 
@@ -1363,7 +1615,16 @@ export class SceneManager {
     this.signGen.dispose();
     this.skyDome.geometry.dispose();
     this.skyMat.dispose();
-    this.scene.environment?.dispose();
+    this.rainLines.geometry.dispose();
+    this.rainMaterial.dispose();
+    this.skyCache.forEach(({ skyTex, envTex }) => {
+      skyTex.dispose();
+      envTex.dispose();
+    });
+    this.skyCache.clear();
+    this.defaultEnvTex?.dispose();
+    this.defaultEnvTex = null;
+    this.pmrem.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

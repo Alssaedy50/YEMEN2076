@@ -1,18 +1,23 @@
 import React, { useState } from 'react';
 import {
   ArrowLeftRight,
+  CloudRain,
   Compass,
   Download,
   Gauge,
   Globe,
+  Moon,
   Music,
   RotateCcw,
   Smartphone,
+  Sparkles,
+  Sun,
+  Sunset,
   Volume2,
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { ControlMode, GraphicsQuality } from '../types/game';
+import { AtmosphereMode, ControlMode, GraphicsQuality } from '../types/game';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { APP_VERSION } from '../config/version';
 import { isNativeAndroid } from '../utils/appUpdater';
@@ -22,6 +27,8 @@ interface SettingsModalProps {
   onClose: () => void;
   quality: GraphicsQuality;
   onQualityChange: (q: GraphicsQuality) => void;
+  atmosphereMode: AtmosphereMode;
+  onAtmosphereChange: (mode: AtmosphereMode) => void;
   musicMuted: boolean;
   sfxMuted: boolean;
   onToggleMusic: () => void;
@@ -61,6 +68,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   quality,
   onQualityChange,
+  atmosphereMode,
+  onAtmosphereChange,
   musicMuted,
   sfxMuted,
   onToggleMusic,
@@ -250,6 +259,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <ToggleSwitch checked={autoAccelerate} onLabel={t.on} offLabel={t.off} />
           </button>
+
+          {/* Atmosphere & Weather Selector */}
+          <div>
+            <div className="mb-1.5 text-xs font-semibold text-[#c9bfa9]">{t.atmosphere}</div>
+            <div className="grid grid-cols-5 gap-1 rounded-lg bg-white/5 p-1">
+              {(
+                [
+                  { id: 'auto', label: t.atmoAuto, Icon: Sparkles },
+                  { id: 'sunset', label: t.atmoSunset, Icon: Sunset },
+                  { id: 'rain', label: t.atmoRain, Icon: CloudRain },
+                  { id: 'night', label: t.atmoNight, Icon: Moon },
+                  { id: 'day', label: t.atmoDay, Icon: Sun },
+                ] as const
+              ).map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    onUiClick();
+                    onAtmosphereChange(id);
+                  }}
+                  className={`flex flex-col items-center justify-center gap-1 rounded-md px-1 py-2 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                    atmosphereMode === id
+                      ? 'bg-cyan-500 text-[#0e1016]'
+                      : 'text-[#d9d0c0] hover:bg-white/8'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
 
           {/* Graphics Quality */}
           <div>

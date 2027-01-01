@@ -1,5 +1,4 @@
 import React, { useMemo } from 'react';
-import { Navigation } from 'lucide-react';
 import { CityConfig, Language, LocalizedText } from '../types/game';
 
 interface GpsMiniMapProps {
@@ -13,10 +12,10 @@ interface GpsMiniMapProps {
 }
 
 /**
- * Live 2076 Futuristic GPS Mini-Map HUD showing the actual Sanaa branching road geography:
+ * Circular 2076 Tactical Racing Radar HUD showing the actual Sanaa branching road geography:
  * - Main North-South Spine (Hizyaz -> Dar Salm -> Al-Sabeen -> Al-Misbahi -> Bab Al-Yemen)
  * - West Branch (Hadda Boulevard 2076)
- * - Real-time player 360° heading chevron, landmark pins, and active street name.
+ * - Real-time player 360° heading chevron, landmark pins, and full un-truncated street badge.
  */
 export const GpsMiniMap: React.FC<GpsMiniMapProps> = ({
   city,
@@ -44,21 +43,18 @@ export const GpsMiniMap: React.FC<GpsMiniMapProps> = ({
       if (p.z > maxZ) maxZ = p.z;
     }
 
-    const padX = 55;
-    const padZ = 95;
-    minX -= padX;
-    maxX += padX;
-    minZ -= padZ;
-    maxZ += padZ;
-
-    const svgW = 100;
-    const svgH = 128;
+    const size = 100;
+    const center = size * 0.5;
+    // Uniform square scale so road geometry fits crisply inside circular radar ring
     const spanX = Math.max(1, maxX - minX);
     const spanZ = Math.max(1, maxZ - minZ);
+    const maxSpan = Math.max(spanX, spanZ) * 1.18;
+    const midX = (minX + maxX) * 0.5;
+    const midZ = (minZ + maxZ) * 0.5;
 
     const project = (x: number, z: number) => ({
-      sx: ((x - minX) / spanX) * (svgW - 14) + 7,
-      sy: ((z - minZ) / spanZ) * (svgH - 14) + 7,
+      sx: center + ((x - midX) / maxSpan) * (size - 16),
+      sy: center + ((z - midZ) / maxSpan) * (size - 16),
     });
 
     const toPolyline = (pts: Array<{ x: number; z: number }>) =>
@@ -76,7 +72,6 @@ export const GpsMiniMap: React.FC<GpsMiniMapProps> = ({
       points: toPolyline(b.controlPoints),
     }));
 
-    // Compute approximate SVG position for each landmark
     const landmarkPins = city.landmarks.map((lm) => {
       if (lm.worldPos) {
         const { sx, sy } = project(lm.worldPos.x, lm.worldPos.z);
@@ -87,110 +82,126 @@ export const GpsMiniMap: React.FC<GpsMiniMapProps> = ({
       const idx0 = Math.floor(idxFloat);
       const idx1 = Math.min(city.controlPoints.length - 1, idx0 + 1);
       const frac = idxFloat - idx0;
-      const lx = city.controlPoints[idx0].x + (city.controlPoints[idx1].x - city.controlPoints[idx0].x) * frac;
-      const lz = city.controlPoints[idx0].z + (city.controlPoints[idx1].z - city.controlPoints[idx0].z) * frac;
+      const lx =
+        city.controlPoints[idx0].x + (city.controlPoints[idx1].x - city.controlPoints[idx0].x) * frac;
+      const lz =
+        city.controlPoints[idx0].z + (city.controlPoints[idx1].z - city.controlPoints[idx0].z) * frac;
       const { sx, sy } = project(lx, lz);
       return { id: lm.id, sx, sy, color: lm.accentColor };
     });
 
-    return { svgW, svgH, project, mainLine, branchLines, landmarkPins };
+    return { size, project, mainLine, branchLines, landmarkPins };
   }, [city]);
 
   const playerSvg = mapGeometry.project(worldX, worldZ);
-  // headingRad = 0 faces North (-Z = up in SVG). Positive headingRad turns CCW (West = left), so SVG rotate = -deg.
   const headingDeg = (-headingRad * 180) / Math.PI;
   const discoveredSet = useMemo(() => new Set(discoveredIds), [discoveredIds]);
 
   return (
     <div
-      className="pointer-events-none flex flex-col items-start gap-1"
+      className="pointer-events-none flex flex-col items-start gap-1.5"
       dir={language === 'ar' ? 'rtl' : 'ltr'}
     >
+      {/* Circular Tactical Radar */}
       <div
-        className="relative max-h-[32dvh] overflow-hidden rounded-xl p-1.5 [@media(max-height:500px)]:p-1"
+        className="relative flex h-[78px] w-[78px] sm:h-[96px] sm:w-[96px] [@media(max-height:500px)]:h-[66px] [@media(max-height:500px)]:w-[66px] items-center justify-center rounded-full"
         style={{
-          backgroundColor: 'rgba(10, 14, 22, 0.78)',
-          border: '1px solid rgba(6, 182, 212, 0.38)',
-          boxShadow: '0 4px 18px rgba(0, 0, 0, 0.35)',
+          background:
+            'radial-gradient(circle at 50% 45%, rgba(14, 24, 38, 0.84) 0%, rgba(8, 12, 20, 0.9) 100%)',
+          border: '1.5px solid rgba(56, 189, 248, 0.58)',
+          boxShadow:
+            '0 0 14px rgba(6, 182, 212, 0.22), inset 0 0 12px rgba(6, 182, 212, 0.14)',
         }}
       >
-        <div className="flex items-center justify-between px-1 pb-0.5 text-[8px] font-bold tracking-wide text-cyan-300/90 leading-none">
-          <span className="flex items-center gap-0.5">
-            <Navigation className="h-2.5 w-2.5 shrink-0" />
-            <span>GPS</span>
-          </span>
-          <span className="text-amber-300/90">N ↑</span>
-        </div>
+        <span className="pointer-events-none absolute top-0.5 left-1/2 -translate-x-1/2 text-[7px] font-black tracking-wider text-amber-300 leading-none">
+          N
+        </span>
 
         <svg
-          width={mapGeometry.svgW}
-          height={mapGeometry.svgH}
-          viewBox={`0 0 ${mapGeometry.svgW} ${mapGeometry.svgH}`}
-          className="block h-[84px] w-[66px] sm:h-[112px] sm:w-[88px] [@media(max-height:500px)]:h-[62px] [@media(max-height:500px)]:w-[49px]"
+          width="100"
+          height="100"
+          viewBox="0 0 100 100"
+          className="h-full w-full rounded-full"
         >
-          {/* Subtle tactical grid */}
-          <line x1="0" y1="32" x2="100" y2="32" stroke="rgba(148,163,184,0.12)" strokeWidth="0.6" />
-          <line x1="0" y1="64" x2="100" y2="64" stroke="rgba(148,163,184,0.12)" strokeWidth="0.6" />
-          <line x1="0" y1="96" x2="100" y2="96" stroke="rgba(148,163,184,0.12)" strokeWidth="0.6" />
-          <line x1="50" y1="0" x2="50" y2="128" stroke="rgba(148,163,184,0.12)" strokeWidth="0.6" />
+          <defs>
+            <clipPath id="gps-radar-clip">
+              <circle cx="50" cy="50" r="46" />
+            </clipPath>
+          </defs>
 
-          {/* West Branch (Hadda Boulevard 2076) */}
-          {mapGeometry.branchLines.map((b) => (
+          <g clipPath="url(#gps-radar-clip)">
+            {/* Subtle radar range rings & crosshairs */}
+            <circle cx="50" cy="50" r="34" fill="none" stroke="rgba(56,189,248,0.16)" strokeWidth="0.7" />
+            <circle cx="50" cy="50" r="19" fill="none" stroke="rgba(56,189,248,0.14)" strokeWidth="0.7" />
+            <line x1="50" y1="4" x2="50" y2="96" stroke="rgba(148,163,184,0.12)" strokeWidth="0.6" />
+            <line x1="4" y1="50" x2="96" y2="50" stroke="rgba(148,163,184,0.12)" strokeWidth="0.6" />
+
+            {/* West Branch (Hadda Boulevard 2076) */}
+            {mapGeometry.branchLines.map((b) => (
+              <polyline
+                key={b.id}
+                points={b.points}
+                fill="none"
+                stroke={b.color}
+                strokeWidth="3.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity="0.82"
+              />
+            ))}
+
+            {/* Main North-South Spine (Hizyaz -> Bab Al-Yemen) */}
             <polyline
-              key={b.id}
-              points={b.points}
+              points={mapGeometry.mainLine}
               fill="none"
-              stroke={b.color}
-              strokeWidth="4.2"
+              stroke="#f59e0b"
+              strokeWidth="4.4"
               strokeLinecap="round"
               strokeLinejoin="round"
-              opacity="0.72"
+              opacity="0.92"
             />
-          ))}
 
-          {/* Main North-South Spine (Hizyaz -> Bab Al-Yemen) */}
-          <polyline
-            points={mapGeometry.mainLine}
-            fill="none"
-            stroke="#f59e0b"
-            strokeWidth="5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            opacity="0.88"
-          />
+            {/* Landmark Pins */}
+            {mapGeometry.landmarkPins.map((pin) => {
+              const done = discoveredSet.has(pin.id);
+              return (
+                <circle
+                  key={pin.id}
+                  cx={pin.sx}
+                  cy={pin.sy}
+                  r={done ? 3.2 : 2.5}
+                  fill={done ? '#fbbf24' : '#38bdf8'}
+                  stroke="#0a0e16"
+                  strokeWidth="1.2"
+                />
+              );
+            })}
 
-          {/* Landmark Pins */}
-          {mapGeometry.landmarkPins.map((pin) => {
-            const done = discoveredSet.has(pin.id);
-            return (
-              <circle
-                key={pin.id}
-                cx={pin.sx}
-                cy={pin.sy}
-                r={done ? 3.2 : 2.6}
-                fill={done ? '#fbbf24' : '#38bdf8'}
-                stroke="#0a0e16"
+            {/* Live Player 360° Heading Chevron */}
+            <g
+              transform={`translate(${playerSvg.sx.toFixed(1)}, ${playerSvg.sy.toFixed(1)}) rotate(${headingDeg.toFixed(1)})`}
+            >
+              <circle r="6.5" fill="rgba(56, 189, 248, 0.28)" />
+              <polygon
+                points="0,-6 4.6,4.8 0,2.4 -4.6,4.8"
+                fill="#ffffff"
+                stroke="#06b6d4"
                 strokeWidth="1.2"
               />
-            );
-          })}
-
-          {/* Live Player 360° Heading Chevron */}
-          <g transform={`translate(${playerSvg.sx.toFixed(1)}, ${playerSvg.sy.toFixed(1)}) rotate(${headingDeg.toFixed(1)})`}>
-            <circle r="5.5" fill="rgba(56, 189, 248, 0.25)" />
-            <polygon
-              points="0,-5.5 4.2,4.5 0,2.2 -4.2,4.5"
-              fill="#ffffff"
-              stroke="#06b6d4"
-              strokeWidth="1.2"
-            />
+            </g>
           </g>
         </svg>
+      </div>
 
-        {/* Live Street / District Label */}
-        <div className="mt-0.5 max-w-[70px] sm:max-w-[92px] [@media(max-height:500px)]:max-w-[60px] truncate text-center text-[8px] sm:text-[9px] font-extrabold text-[#fff9ee] leading-tight">
-          {currentRoadName[language]}
-        </div>
+      {/* Crisp un-truncated full street name pill */}
+      <div
+        className="whitespace-nowrap rounded-full px-2 py-0.5 text-[9px] sm:text-[10px] font-extrabold text-[#fff9ee] leading-tight"
+        style={{
+          backgroundColor: 'rgba(10, 14, 22, 0.8)',
+          border: '1px solid rgba(56, 189, 248, 0.35)',
+        }}
+      >
+        {currentRoadName[language]}
       </div>
     </div>
   );

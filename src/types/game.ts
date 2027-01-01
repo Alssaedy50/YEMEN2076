@@ -8,6 +8,8 @@ export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type CameraViewMode = 'chase' | 'hood' | 'wide';
 
+export type AtmosphereMode = 'auto' | 'sunset' | 'night' | 'rain' | 'day';
+
 export type LandmarkType =
   | 'gate'
   | 'roundabout'
@@ -178,6 +180,7 @@ export interface SaveData {
   language: Language;
   graphicsQuality: GraphicsQuality;
   controlMode: ControlMode;
+  atmosphereMode: AtmosphereMode;
   autoAccelerate: boolean;
   selectedVehicleId: string;
   musicMuted: boolean;
