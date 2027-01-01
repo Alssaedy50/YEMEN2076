@@ -13,6 +13,7 @@ import { getVehicleById, SANAA_2076 } from './data/cities/sanaa2076';
 import { SceneManager } from './engine/SceneManager';
 import { I18nProvider } from './i18n/I18nContext';
 import {
+  CameraViewMode,
   ControlMode,
   GameState,
   GraphicsQuality,
@@ -66,6 +67,7 @@ function GameShell() {
   const [webglLost, setWebglLost] = useState(false);
   const [mountNonce, setMountNonce] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [cameraMode, setCameraMode] = useState<CameraViewMode>('chase');
 
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<SceneManager | null>(null);
@@ -100,6 +102,11 @@ function GameShell() {
 
   const handleToggleFullscreen = useCallback(() => {
     void toggleFullscreenLandscape().then((active) => setIsFullscreen(active));
+  }, []);
+
+  const handleCycleCamera = useCallback(() => {
+    const next = sceneRef.current?.cycleCameraMode();
+    if (next) setCameraMode(next);
   }, []);
 
   useEffect(() => {
@@ -397,6 +404,8 @@ function GameShell() {
         {gameState === 'title' && (
           <StartScreen
             save={save}
+            cameraMode={cameraMode}
+            onCycleCamera={handleCycleCamera}
             isFullscreen={isFullscreen}
             onToggleFullscreen={handleToggleFullscreen}
             onStart={handleStart}

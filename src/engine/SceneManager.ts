@@ -5,6 +5,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
+  CameraViewMode,
   CityConfig,
   GameState,
   GraphicsQuality,
@@ -108,6 +109,7 @@ export class SceneManager {
   private particles: ParticlePool;
 
   private state: GameState = 'title';
+  private cameraMode: CameraViewMode = 'chase';
   private graphicsQuality: GraphicsQuality = 'high';
   private autoAccelerate = false;
   private vehicleState: FreeDriveState = createInitialFreeDriveState();
@@ -444,6 +446,17 @@ export class SceneManager {
   public setSavedRecords(bestTimeSeconds: number | null, discovered: string[]): void {
     this.bestTimeSeconds = bestTimeSeconds;
     this.discoveredEver = new Set(discovered);
+  }
+
+  public cycleCameraMode(): CameraViewMode {
+    const order: CameraViewMode[] = ['chase', 'hood', 'wide'];
+    const idx = order.indexOf(this.cameraMode);
+    this.cameraMode = order[(idx + 1) % order.length];
+    return this.cameraMode;
+  }
+
+  public getCameraMode(): CameraViewMode {
+    return this.cameraMode;
   }
 
   public setAutoAccelerate(enabled: boolean): void {
@@ -1077,35 +1090,46 @@ export class SceneManager {
         this.vehicleSpec.gearCount <= 1,
       );
 
-      // True 360-degree dynamic third-person chase camera aligned to car heading
+      // Multi-mode 360-degree camera (Chase / Hood First-Person / Cinematic Wide)
       const fwdX = -Math.sin(this.vehicleState.heading);
       const fwdZ = -Math.cos(this.vehicleState.heading);
       const isPortrait = this.camera.aspect < 1;
-      const baseDist = isPortrait ? 13.8 : 12.6;
-      const camDist = this.vehicleState.nitroActive ? baseDist + 1.8 : baseDist;
 
-      _camTarget.set(
-        this.vehicleState.worldX - fwdX * camDist,
-        this.vehicleState.worldY + (isPortrait ? 6.1 : 5.5) + this.vehicleState.verticalOffset * 0.65,
-        this.vehicleState.worldZ - fwdZ * camDist,
-      );
+      if (this.cameraMode === 'hood') {
+        _camTarget.set(
+          this.vehicleState.worldX + fwdX * 0.45,
+          this.vehicleState.worldY + 1.95 + this.vehicleState.verticalOffset + this.vehicleState.bounceOffset * 0.6,
+          this.vehicleState.worldZ + fwdZ * 0.45,
+        );
+        this.camera.position.lerp(_camTarget, 1 - Math.exp(-24 * dt));
+      } else {
+        const isWide = this.cameraMode === 'wide';
+        const baseDist = isWide ? (isPortrait ? 19.2 : 17.8) : isPortrait ? 13.8 : 12.6;
+        const baseHeight = isWide ? (isPortrait ? 8.6 : 7.8) : isPortrait ? 6.1 : 5.5;
+        const camDist = this.vehicleState.nitroActive ? baseDist + 1.8 : baseDist;
 
-      const k = 1 - Math.exp(-8.5 * dt);
-      this.camera.position.lerp(_camTarget, k);
+        _camTarget.set(
+          this.vehicleState.worldX - fwdX * camDist,
+          this.vehicleState.worldY + baseHeight + this.vehicleState.verticalOffset * 0.65,
+          this.vehicleState.worldZ - fwdZ * camDist,
+        );
+        this.camera.position.lerp(_camTarget, 1 - Math.exp(-8.5 * dt));
+      }
 
       this.trauma = Math.max(0, this.trauma - dt * 1.9);
       this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
       this.nearMissFlash = Math.max(0, this.nearMissFlash - dt * 1.15);
-      const shake = this.trauma * this.trauma * 0.65;
+      const shake = this.trauma * this.trauma * (this.cameraMode === 'hood' ? 0.35 : 0.65);
       if (shake > 0.001) {
         this.camera.position.x += (Math.random() - 0.5) * shake;
         this.camera.position.y += (Math.random() - 0.5) * shake * 0.7;
       }
 
+      const lookAhead = this.cameraMode === 'hood' ? 36 : this.cameraMode === 'wide' ? 28 : 22;
       _camLook.set(
-        this.vehicleState.worldX + fwdX * 22,
-        this.vehicleState.worldY + 2.3 + this.vehicleState.verticalOffset * 0.5,
-        this.vehicleState.worldZ + fwdZ * 22,
+        this.vehicleState.worldX + fwdX * lookAhead,
+        this.vehicleState.worldY + (this.cameraMode === 'hood' ? 1.75 : 2.3) + this.vehicleState.verticalOffset * 0.5,
+        this.vehicleState.worldZ + fwdZ * lookAhead,
       );
       this.camera.lookAt(_camLook);
 

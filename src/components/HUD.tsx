@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Camera,
   ChevronLeft,
   ChevronRight,
   Maximize2,
@@ -10,7 +11,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { CityConfig, ControlMode, HudSnapshot, LandmarkNode } from '../types/game';
+import { CameraViewMode, CityConfig, ControlMode, HudSnapshot, LandmarkNode } from '../types/game';
 import { formatRaceTime } from '../engine/gameRules';
 import { GpsMiniMap } from './GpsMiniMap';
 import { SteeringWheel } from './SteeringWheel';
@@ -23,6 +24,8 @@ interface HUDProps {
   muted: boolean;
   controlMode: ControlMode;
   autoAccelerate: boolean;
+  cameraMode: CameraViewMode;
+  onCycleCamera: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onToggleMute: () => void;
@@ -38,6 +41,8 @@ export const HUD: React.FC<HUDProps> = ({
   muted,
   controlMode,
   autoAccelerate,
+  cameraMode,
+  onCycleCamera,
   isFullscreen,
   onToggleFullscreen,
   onToggleMute,
@@ -128,6 +133,32 @@ export const HUD: React.FC<HUDProps> = ({
               className="game-surface flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl text-[#f5efe6] hover:bg-white/12"
             >
               {isFullscreen ? <Minimize2 className="h-4 w-4 text-cyan-300" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={language === 'ar' ? 'تبديل الكاميرا' : 'Switch Camera'}
+              title={language === 'ar' ? 'تبديل الكاميرا (C)' : 'Switch Camera (C)'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCycleCamera();
+              }}
+              className="game-surface flex h-9 px-2 sm:h-10 sm:px-2.5 items-center justify-center gap-1 rounded-xl text-[#f5efe6] hover:bg-white/12"
+            >
+              <Camera className={`h-4 w-4 ${cameraMode === 'hood' ? 'text-amber-300' : cameraMode === 'wide' ? 'text-cyan-300' : ''}`} />
+              <span className="hidden sm:inline text-[10px] font-bold">
+                {cameraMode === 'hood'
+                  ? language === 'ar'
+                    ? 'أمامية'
+                    : 'Hood'
+                  : cameraMode === 'wide'
+                    ? language === 'ar'
+                      ? 'واسعة'
+                      : 'Wide'
+                    : language === 'ar'
+                      ? 'خلفية'
+                      : 'Chase'}
+              </span>
             </button>
           </div>
 

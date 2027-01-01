@@ -191,6 +191,33 @@ export function buildPlayerSUV(
   splitter.position.set(0, chassisY - 0.12, -2.36);
   bodyGroup.add(splitter);
 
+  // 2076 Futuristic Front Cyber-DRL Lightbar + Side-Skirt Energy Blades + Hood Aero Vents
+  const frontDrlGeo = trackGeo(new THREE.BoxGeometry(isCoupe ? 2.08 : 2.04, 0.065, 0.08));
+  const frontDrl = new THREE.Mesh(frontDrlGeo, cyanAccentMat);
+  frontDrl.position.set(0, lowerBodyY + 0.14, -2.34);
+  bodyGroup.add(frontDrl);
+
+  const skirtBladeGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.06, 2.75));
+  for (const sx of [-1.14, 1.14]) {
+    const blade = new THREE.Mesh(skirtBladeGeo, cyanAccentMat);
+    blade.position.set(sx, chassisY - 0.06, 0.0);
+    bodyGroup.add(blade);
+  }
+
+  const hoodVentGeo = trackGeo(new THREE.BoxGeometry(0.42, 0.04, 0.65));
+  for (const vx of [-0.48, 0.48]) {
+    const vent = new THREE.Mesh(hoodVentGeo, darkTrimMat);
+    vent.position.set(vx, lowerBodyY + bodyHeight * 0.5 + 0.09, -1.25);
+    vent.rotation.x = isCoupe ? 0.11 : 0.08;
+    bodyGroup.add(vent);
+  }
+
+  // Subtle holographic interior dashboard glow (visible from Hood/First-Person camera)
+  const holoDashGeo = trackGeo(new THREE.BoxGeometry(1.18, 0.08, 0.16));
+  const holoDash = new THREE.Mesh(holoDashGeo, cyanAccentMat);
+  holoDash.position.set(0, lowerBodyY + bodyHeight * 0.52, -0.45);
+  bodyGroup.add(holoDash);
+
   // 4. Panoramic greenhouse cabin (tailored roofline per body style)
   const cabinShape = new THREE.Shape();
   if (isCoupe) {
@@ -512,6 +539,9 @@ export function buildTrafficVehicleParts(): {
   const solarTopGeo = new THREE.BoxGeometry(1.72, 0.06, 2.3);
   const mirrorGeo = new THREE.BoxGeometry(0.22, 0.08, 0.14);
   const wheelGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.25, 14);
+  const lidarGeo = new THREE.CylinderGeometry(0.18, 0.24, 0.11, 8);
+  const trafficHubGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.04, 8);
+  trafficHubGeo.rotateZ(Math.PI / 2);
   wheelGeo.rotateZ(Math.PI / 2);
 
   const glassMat = new THREE.MeshPhysicalMaterial({
@@ -648,6 +678,11 @@ export function buildTrafficVehicleParts(): {
       group.add(tail);
     }
 
+    // 2076 Autonomous Roof LiDAR Sensor Pod + Glowing Aero Wheel Hubs
+    const lidarBase = new THREE.Mesh(lidarGeo, cyanStripeMat);
+    lidarBase.position.set(0, kind === 1 ? 1.88 : kind === 2 ? 2.02 : 1.38, kind === 2 ? -0.7 : 0.05);
+    group.add(lidarBase);
+
     const wCoords = [
       [-0.95, -1.2],
       [0.95, -1.2],
@@ -658,6 +693,10 @@ export function buildTrafficVehicleParts(): {
       const w = new THREE.Mesh(wheelGeo, tireMat);
       w.position.set(wx, 0.37, wz);
       group.add(w);
+
+      const hub = new THREE.Mesh(trafficHubGeo, kind === 1 ? cyanStripeMat : goldStripeMat);
+      hub.position.set(wx + (wx < 0 ? -0.14 : 0.14), 0.37, wz);
+      group.add(hub);
     }
     return group;
   };
@@ -675,6 +714,8 @@ export function buildTrafficVehicleParts(): {
       solarTopGeo.dispose();
       mirrorGeo.dispose();
       wheelGeo.dispose();
+      lidarGeo.dispose();
+      trafficHubGeo.dispose();
       createdMats.forEach((m) => m.dispose());
     },
   };

@@ -6,6 +6,8 @@ export type ControlMode = 'arrows' | 'wheel' | 'gyro';
 
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
+export type CameraViewMode = 'chase' | 'hood' | 'wide';
+
 export type LandmarkType =
   | 'gate'
   | 'roundabout'
