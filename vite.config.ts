@@ -8,6 +8,28 @@ import { VitePWA } from 'vite-plugin-pwa';
 export default defineConfig(() => {
   return {
     base: './',
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/three/examples') || id.includes('three/addons')) {
+              return 'three-addons';
+            }
+            if (id.includes('node_modules/three')) {
+              return 'three-core';
+            }
+            if (
+              id.includes('node_modules/react') ||
+              id.includes('node_modules/react-dom') ||
+              id.includes('node_modules/lucide-react')
+            ) {
+              return 'vendor-ui';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -50,7 +72,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,json,woff,woff2,glb}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,json,woff,woff2,glb,wasm}'],
           maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         },
         devOptions: {

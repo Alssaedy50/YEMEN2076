@@ -469,6 +469,7 @@ export class SceneManager {
         : LIGHTING_CONFIG.vehicle.glassEnvMapIntensity.high;
     this.world.dustPoints.visible = !isLow;
     this.rainLines.visible = this.isWetRoad && !isLow;
+    this.sound.setWeatherRain(this.isWetRoad);
     this.world.dustMaterial.opacity = isMed
       ? LIGHTING_CONFIG.dust.opacityMedium
       : LIGHTING_CONFIG.dust.opacityHigh;
@@ -831,6 +832,7 @@ export class SceneManager {
     const wantWet = resolved === 'rain';
     if (this.isWetRoad !== wantWet) {
       this.isWetRoad = wantWet;
+      this.sound.setWeatherRain(wantWet);
       this.world.roadMat.roughnessMap = wantWet ? this.world.wetRoughTex : this.world.dryRoughTex;
       this.world.roadMat.needsUpdate = true;
     }
@@ -1066,9 +1068,17 @@ export class SceneManager {
     const minPedMeter = 55;
     const maxPedMeter = Math.max(120, this.city.totalMeters - 75);
     const pedSpan = maxPedMeter - minPedMeter;
+    const playerMeterLod = this.state === 'playing' ? this.vehicleState.distanceMeters : 0;
     for (const ped of this.world.pedestrians) {
-      if (!ped.group.visible) continue;
       ped.distanceMeters += ped.speed * ped.direction * dt;
+      if (this.state === 'playing' && Math.abs(ped.distanceMeters - playerMeterLod) > 180) {
+        ped.group.visible = false;
+        continue;
+      }
+      if (!ped.group.visible && this.graphicsQuality !== 'low') {
+        ped.group.visible = true;
+      }
+      if (!ped.group.visible) continue;
       if (ped.distanceMeters > maxPedMeter) {
         ped.distanceMeters -= pedSpan;
       } else if (ped.distanceMeters < minPedMeter) {
@@ -1102,8 +1112,11 @@ export class SceneManager {
       this.world.dustPoints.position.y = Math.sin(this.elapsedReal * 0.35) * 0.85;
     }
 
-    // Circling spotlight drones patrolling above Bab Al-Yemen
+    // Circling spotlight drones patrolling above Bab Al-Yemen (distance-culled LOD)
+    const showDrones = this.state !== 'playing' || Math.abs(this.city.totalMeters - playerMeterLod) < 520;
     for (const drone of this.world.spotlightDrones) {
+      drone.visible = showDrones;
+      if (!showDrones) continue;
       const ang = (drone.userData.baseAngle as number) + this.elapsedReal * 0.36;
       const rx = drone.userData.radiusX as number;
       const rz = drone.userData.radiusZ as number;
@@ -1163,6 +1176,10 @@ export class SceneManager {
     }
   }
 
+  private fpsSampleTime = 0;
+  private fpsSampleFrames = 0;
+  private autoScaledDown = false;
+
   private tick = (now: number): void => {
     if (this.disposed) return;
 
@@ -1170,6 +1187,25 @@ export class SceneManager {
     this.lastTimestamp = now;
     const dt = clamp(rawDt, 0.001, 0.05);
     this.elapsedReal += dt;
+
+    // Lightweight Auto FPS Scaling: protects smooth gameplay on mid-range mobile GPUs
+    if (this.state === 'playing' && !this.autoScaledDown && this.graphicsQuality !== 'low') {
+      this.fpsSampleTime += rawDt;
+      this.fpsSampleFrames += 1;
+      if (this.fpsSampleTime >= 2.5) {
+        const avgFps = this.fpsSampleFrames / this.fpsSampleTime;
+        if (avgFps < 36) {
+          this.autoScaledDown = true;
+          this.renderer.setPixelRatio(1);
+          this.composer?.setPixelRatio(1);
+          if (this.bloomPass) {
+            this.bloomPass.strength *= 0.65;
+          }
+        }
+        this.fpsSampleTime = 0;
+        this.fpsSampleFrames = 0;
+      }
+    }
 
     this.skyMat.uniforms.uTime.value = this.elapsedReal;
     this.updateAmbientAnimations(dt);
@@ -1375,6 +1411,7 @@ export class SceneManager {
         this.vehicleState.rpmRatio,
         this.vehicleState.driftIntensity,
         this.vehicleSpec.gearCount <= 1,
+        this.isWetRoad,
       );
 
       // Multi-mode 360-degree camera (Chase / Hood First-Person / Cinematic Wide)

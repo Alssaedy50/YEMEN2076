@@ -25,16 +25,7 @@ const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
 
 export async function tryLoadVehicleGlb(spec: VehicleSpec): Promise<LoadedGlbVehicle | null> {
-  if (!spec.hasExternalModel || !spec.modelUrl || typeof fetch === 'undefined') return null;
-
-  try {
-    const probe = await fetch(spec.modelUrl, { method: 'HEAD' });
-    if (!probe.ok) return null;
-    const ct = probe.headers.get('content-type') ?? '';
-    if (ct.includes('text/html')) return null;
-  } catch {
-    return null;
-  }
+  if (!spec.hasExternalModel || !spec.modelUrl) return null;
 
   return new Promise((resolve) => {
     loader.load(
@@ -47,20 +38,20 @@ export async function tryLoadVehicleGlb(spec: VehicleSpec): Promise<LoadedGlbVeh
         const geos: THREE.BufferGeometry[] = [];
         const mats: THREE.Material[] = [];
 
-        // Normalize bounding box so the sculpted car fits the ~4.7m highway footprint flush at y = 0
+        // Uniform scale preserves perfectly circular spinning wheels (no vertical oval distortion)
         const box = new THREE.Box3().setFromObject(root);
         const size = new THREE.Vector3();
         box.getSize(size);
         const longest = Math.max(size.x, size.z, 0.01);
-        const targetLength = spec.bodyStyle === 'coupe' ? 4.75 : spec.bodyStyle === 'hyper_suv' ? 4.85 : 4.9;
+        const targetLength = spec.bodyStyle === 'coupe' ? 4.75 : spec.bodyStyle === 'hyper_suv' ? 4.85 : 4.95;
         const scale = targetLength / longest;
-        const heightStretch = spec.bodyStyle === 'suv' ? 1.14 : spec.bodyStyle === 'hyper_suv' ? 1.08 : 1.0;
-        root.scale.set(scale, scale * heightStretch, scale);
+        root.scale.set(scale, scale, scale);
 
         box.setFromObject(root);
         const center = new THREE.Vector3();
         box.getCenter(center);
-        root.position.set(-center.x, -box.min.y + 0.02, -center.z);
+        const clearanceLift = spec.bodyStyle === 'suv' ? 0.1 : spec.bodyStyle === 'hyper_suv' ? 0.05 : 0.02;
+        root.position.set(-center.x, -box.min.y + clearanceLift, -center.z);
 
         // Shared custom automotive clearcoat PBR materials tuned per VehicleSpec
         const bodyPaintMat = new THREE.MeshPhysicalMaterial({

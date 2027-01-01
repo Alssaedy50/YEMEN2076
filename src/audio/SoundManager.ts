@@ -24,6 +24,14 @@ export class SoundManager {
   private screechFilter: BiquadFilterNode | null = null;
   private screechGain: GainNode | null = null;
 
+  // Procedural rain ambience + wet asphalt tire spray
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainFilter: BiquadFilterNode | null = null;
+  private rainGain: GainNode | null = null;
+  private wetTireFilter: BiquadFilterNode | null = null;
+  private wetTireGain: GainNode | null = null;
+  private rainActive = false;
+
   // Ambient music sequencer timer
   private musicInterval: number | null = null;
   private musicStep = 0;
@@ -67,6 +75,7 @@ export class SoundManager {
       this.setupEngineVoices();
       this.setupNitroVoice();
       this.setupScreechVoice();
+      this.setupRainVoice();
       this.startAmbientSynth();
 
       if (this.ctx.state === 'suspended') {
@@ -206,6 +215,10 @@ export class SoundManager {
     }
     if (paused) {
       this.setEngineRunning(false);
+      this.rainGain?.gain.setTargetAtTime(0, now, 0.08);
+      this.wetTireGain?.gain.setTargetAtTime(0, now, 0.06);
+    } else if (this.rainActive && !this.sfxMuted) {
+      this.rainGain?.gain.setTargetAtTime(0.055, now, 0.15);
     }
   }
 
@@ -235,6 +248,64 @@ export class SoundManager {
     this.screechSource.start();
   }
 
+  private setupRainVoice(): void {
+    if (!this.ctx || !this.sfxGain) return;
+    const bufferSize = this.ctx.sampleRate * 2;
+    const rainBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = rainBuffer.getChannelData(0);
+    // Soft pink-weighted noise for realistic rain pattering & wet road hiss
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.950 * b2 + white * 0.048;
+      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.18) * 1.4));
+    }
+
+    this.rainSource = this.ctx.createBufferSource();
+    this.rainSource.buffer = rainBuffer;
+    this.rainSource.loop = true;
+
+    this.rainFilter = this.ctx.createBiquadFilter();
+    this.rainFilter.type = 'bandpass';
+    this.rainFilter.frequency.value = 1850;
+    this.rainFilter.Q.value = 0.7;
+
+    this.rainGain = this.ctx.createGain();
+    this.rainGain.gain.value = 0;
+
+    this.wetTireFilter = this.ctx.createBiquadFilter();
+    this.wetTireFilter.type = 'highpass';
+    this.wetTireFilter.frequency.value = 2400;
+
+    this.wetTireGain = this.ctx.createGain();
+    this.wetTireGain.gain.value = 0;
+
+    this.rainSource.connect(this.rainFilter);
+    this.rainFilter.connect(this.rainGain);
+    this.rainGain.connect(this.sfxGain);
+
+    this.rainSource.connect(this.wetTireFilter);
+    this.wetTireFilter.connect(this.wetTireGain);
+    this.wetTireGain.connect(this.sfxGain);
+
+    this.rainSource.start();
+  }
+
+  public setWeatherRain(active: boolean): void {
+    this.rainActive = active;
+    if (!this.ctx || !this.rainGain) return;
+    const now = this.ctx.currentTime;
+    const target = active && !this.paused && !this.sfxMuted ? 0.055 : 0;
+    this.rainGain.gain.setTargetAtTime(target, now, 0.2);
+    if (!active && this.wetTireGain) {
+      this.wetTireGain.gain.setTargetAtTime(0, now, 0.1);
+    }
+  }
+
   public setEngineRunning(active: boolean): void {
     this.running = active;
     if (!this.ctx || !this.engineGain || !this.nitroGain) return;
@@ -243,6 +314,7 @@ export class SoundManager {
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       this.nitroGain.gain.setTargetAtTime(0, now, 0.06);
       this.screechGain?.gain.setTargetAtTime(0, now, 0.06);
+      this.wetTireGain?.gain.setTargetAtTime(0, now, 0.08);
     }
   }
 
@@ -252,6 +324,7 @@ export class SoundManager {
     rpmRatio = 0.5,
     driftIntensity = 0,
     isEv = false,
+    isRain = false,
   ): void {
     if (!this.ctx || !this.running || this.sfxMuted || this.ctx.state !== 'running') return;
     if (!this.engineOsc1 || !this.engineOsc2 || !this.engineFilter || !this.engineGain) return;
@@ -287,6 +360,14 @@ export class SoundManager {
       const screechAmt = driftIntensity > 0.28 ? Math.min(0.11, (driftIntensity - 0.28) * 0.18) : 0;
       this.screechGain.gain.setTargetAtTime(screechAmt, now, 0.05);
       this.screechFilter.frequency.setTargetAtTime(1250 + driftIntensity * 650, now, 0.05);
+    }
+
+    if (this.rainGain && this.wetTireGain && this.wetTireFilter) {
+      const activeRain = isRain || this.rainActive;
+      this.rainGain.gain.setTargetAtTime(activeRain ? 0.055 : 0, now, 0.18);
+      const sprayAmt = activeRain && speedKmh > 12 ? Math.min(0.085, ratio * 0.085) : 0;
+      this.wetTireGain.gain.setTargetAtTime(sprayAmt, now, 0.08);
+      this.wetTireFilter.frequency.setTargetAtTime(1900 + ratio * 1800, now, 0.08);
     }
   }
 
@@ -523,6 +604,7 @@ export class SoundManager {
       this.engineOsc2?.stop();
       this.nitroSource?.stop();
       this.screechSource?.stop();
+      this.rainSource?.stop();
       void this.ctx?.close();
     } catch {
       // Ignore already stopped oscillators
