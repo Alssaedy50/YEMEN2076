@@ -203,7 +203,7 @@ jobs:
           print('Generated all Android mipmap launcher icons & official Splash Screens')
           EOF
 
-      - name: Build Offline Android APK
+      - name: Build Signed Release Android APK
         id: build_apk
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
@@ -215,23 +215,30 @@ jobs:
           mkdir -p dist-apk
           cd android
           chmod +x gradlew
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release.keystore
-            ./gradlew assembleRelease --no-daemon --stacktrace               -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore"               -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD"               -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS"               -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
-            cp app/build/outputs/apk/release/app-release.apk "../dist-apk/Yemen2076-v${APP_VERSION}.apk"
-            echo "build_type=release-signed" >> "$GITHUB_OUTPUT"
-          else
-            ./gradlew assembleDebug --no-daemon --stacktrace
-            cp app/build/outputs/apk/debug/app-debug.apk "../dist-apk/Yemen2076-v${APP_VERSION}.apk"
-            echo "build_type=debug-offline" >> "$GITHUB_OUTPUT"
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "::error::Missing Android Release signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS)."
+            exit 1
           fi
-          ls -lh "../dist-apk/Yemen2076-v${APP_VERSION}.apk"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/release.keystore
+          ./gradlew assembleRelease --no-daemon --stacktrace \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          if [ ! -f app/build/outputs/apk/release/app-release.apk ]; then
+            echo "::error::Signed app-release.apk was not generated."
+            exit 1
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "../dist-apk/Yemen2076.apk"
+          rm -f app/release.keystore
+          echo "build_type=release-signed" >> "$GITHUB_OUTPUT"
+          ls -lh "../dist-apk/Yemen2076.apk"
 
-      - name: Upload APK Artifact
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Yemen2076-v${{ steps.meta.outputs.version }}-APK
-          path: dist-apk/Yemen2076-v${{ steps.meta.outputs.version }}.apk
+          name: Yemen2076-Release-APK
+          path: dist-apk/Yemen2076.apk
           retention-days: 30
 
       - name: Publish Sequential GitHub Release
@@ -242,14 +249,15 @@ jobs:
           BUILD_TYPE: ${{ steps.build_apk.outputs.build_type }}
         run: |
           TAG="v${APP_VERSION}"
-          APK_FILE="dist-apk/Yemen2076-v${APP_VERSION}.apk"
+          APK_FILE="dist-apk/Yemen2076.apk"
           NOTES=$(cat <<EON
           ## اليمن 2076: آفاق المستقبل | Yemen 2076: Future Horizons — ${TAG}
 
+          - **File:** Yemen2076.apk
           - **Version Name:** ${APP_VERSION}
           - **Version Code:** ${APP_VERSION_CODE}
           - **Package ID:** com.yemen2076.futurehorizons
-          - **Build Type:** ${BUILD_TYPE}
+          - **Build Type:** ${BUILD_TYPE} (Signed Release APK)
           - **Commit:** ${GITHUB_SHA::7}
           EON
           )
@@ -257,5 +265,7 @@ jobs:
             gh release upload "$TAG" "$APK_FILE" --clobber
             gh release edit "$TAG" --title "Yemen 2076 ${TAG} (Build ${APP_VERSION_CODE})" --notes "$NOTES"
           else
-            gh release create "$TAG" "$APK_FILE"               --title "Yemen 2076 ${TAG} (Build ${APP_VERSION_CODE})"               --notes "$NOTES"
+            gh release create "$TAG" "$APK_FILE" \
+              --title "Yemen 2076 ${TAG} (Build ${APP_VERSION_CODE})" \
+              --notes "$NOTES"
           fi

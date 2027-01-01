@@ -1,7 +1,7 @@
 {
   "name": "yemen-2076-future-horizons",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
@@ -33,5 +33,5 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2"
   },
-  "versionCode": 10001
+  "versionCode": 10002
 }
