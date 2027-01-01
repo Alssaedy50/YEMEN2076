@@ -86,20 +86,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       {/* CLEAN UNCROWDED TOP BAR */}
       <div className="relative z-10 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <svg
-            width="38"
-            height="38"
-            viewBox="0 0 64 64"
-            fill="none"
-            aria-hidden="true"
-            className="shrink-0 drop-shadow-[0_3px_10px_rgba(0,0,0,0.65)]"
-          >
-            <rect width="64" height="64" rx="14" fill="#101521" stroke="#f59e0b" strokeWidth="2.5" />
-            <path d="M16 48 V31 A16 16 0 0 1 48 31 V48" stroke="#fbbf24" strokeWidth="3.5" />
-            <path d="M22 48 V32 A10 10 0 0 1 42 32 V48" stroke="#06b6d4" strokeWidth="2" />
-            <circle cx="32" cy="28" r="4.5" fill="#fbbf24" />
-            <path d="M26 48 L32 34 L38 48 Z" fill="#1f2937" stroke="#f59e0b" strokeWidth="1.5" />
-          </svg>
+          <img
+            src="./pwa-192x192.png"
+            alt={t.appName}
+            width={40}
+            height={40}
+            className="h-10 w-10 shrink-0 rounded-xl object-cover ring-1 ring-amber-400/60 shadow-[0_3px_12px_rgba(0,0,0,0.7)]"
+          />
           <div className="hud-text-shadow min-w-0">
             <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#fff9ee] leading-none truncate">
               {t.appName}

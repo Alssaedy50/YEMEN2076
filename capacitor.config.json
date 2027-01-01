@@ -3,7 +3,7 @@
   "appName": "اليمن 2076",
   "webDir": "dist",
   "android": {
-    "allowMixedContent": true,
+    "allowMixedContent": false,
     "backgroundColor": "#0a0f1c",
     "captureInput": true,
     "webContentsDebuggingEnabled": false

@@ -338,7 +338,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             ) : (
               <span className="text-xs text-[#9ca3af]">
-                {t.offlineReady} · <span className="font-numeral text-[#7b8494]">v{APP_VERSION}</span>
+                {t.offlineReady}
               </span>
             )}
             <button
